@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+
+# Node
+node_modules/
+.pnp.*
+
+# Build outputs
+apps/web/dist/
+*.js.map
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Uploads (local dev storage)
+uploads/
+
+# Docker volumes
+postgres_data/
+qdrant_data/
+
+# Coverage
+htmlcov/
+.coverage
+coverage/
+
+# Logs
+*.log

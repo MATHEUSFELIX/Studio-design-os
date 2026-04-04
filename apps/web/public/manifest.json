@@ -1,0 +1,18 @@
+{
+  "name": "Creative Commerce OS",
+  "short_name": "CCOS",
+  "description": "Fashion design platform combining AI sketch-to-render with commercial intelligence",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f9fafb",
+  "theme_color": "#111827",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/vite.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

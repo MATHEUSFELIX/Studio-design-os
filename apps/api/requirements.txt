@@ -1,0 +1,44 @@
+# Web Framework
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+
+# Database
+sqlalchemy[asyncio]==2.0.36
+asyncpg==0.30.0
+psycopg2-binary==2.9.10
+alembic==1.14.1
+greenlet==3.1.1
+
+# Validation & Settings
+pydantic==2.10.4
+pydantic-settings==2.7.1
+
+# Auth
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+
+# Cache
+redis==5.2.1
+
+# Async Tasks
+celery[redis]==5.4.0
+
+# Image Processing
+Pillow==11.1.0
+
+# HTTP Client
+httpx==0.28.1
+
+# ML/AI (lightweight — full ML deps added when GPU available)
+numpy==2.2.1
+scipy==1.15.0
+
+# Testing
+pytest==8.3.4
+pytest-asyncio==0.25.0
+httpx==0.28.1
+
+# Utilities
+python-dotenv==1.0.1
+uuid6==2024.7.10
