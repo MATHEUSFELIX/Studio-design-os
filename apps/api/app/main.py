@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
 from app.config import get_settings
-from app.api import auth, designs, render, variations, scoring, assets, custom_styles, collections, jobs, health, admin
+from app.api import auth, designs, render, variations, scoring, assets, custom_styles, collections, jobs, health, admin, providers
 from app.middleware.error_handler import register_exception_handlers
 from app.middleware.logging import RequestLoggingMiddleware
 
@@ -18,6 +18,11 @@ async def lifespan(app: FastAPI):
     os.makedirs(f"{settings.storage_local_path}/sketches", exist_ok=True)
     os.makedirs(f"{settings.storage_local_path}/renders", exist_ok=True)
     os.makedirs(f"{settings.storage_local_path}/variations", exist_ok=True)
+
+    # Auto-configure AI model providers from environment variables
+    from app.providers.registry import auto_configure_from_env
+    await auto_configure_from_env()
+
     yield
     # Shutdown
 
@@ -56,3 +61,4 @@ app.include_router(custom_styles.router, prefix="/api/v1/custom_styles", tags=["
 app.include_router(collections.router, prefix="/api/v1/collections", tags=["Collections"])
 app.include_router(jobs.router, prefix="/api/v1/jobs", tags=["Jobs"])
 app.include_router(admin.router, prefix="/api/v1/admin", tags=["Admin"])
+app.include_router(providers.router, tags=["Providers"])

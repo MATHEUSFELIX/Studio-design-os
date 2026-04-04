@@ -59,7 +59,7 @@ export default function Simulator() {
     <div>
       <h1 className="text-2xl font-bold mb-6">Scenario Simulator</h1>
 
-      <div className="grid grid-cols-3 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:gap-8">
         {/* Constraints */}
         <div className="bg-white rounded-xl border border-gray-200 p-6">
           <h2 className="font-semibold mb-4">Collection Constraints</h2>
@@ -107,7 +107,7 @@ export default function Simulator() {
         {/* Scenarios */}
         <div className="col-span-2">
           {scenarios.length > 0 ? (
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
               {scenarios.map((s) => (
                 <div key={s.name} className={`rounded-xl border-2 p-5 ${scenarioColors[s.name] || 'bg-gray-50'}`}>
                   <h3 className="font-bold text-lg mb-3">{s.name}</h3>

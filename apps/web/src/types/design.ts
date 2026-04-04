@@ -61,6 +61,23 @@ export interface JobStatus {
   error?: string
 }
 
+// ── AI Provider Types ──
+
+export interface ProviderStatus {
+  provider_id: string
+  display_name: string
+  is_local: boolean
+  capabilities: string[]
+  is_enabled: boolean
+  is_healthy: boolean
+}
+
+export interface ProviderModel {
+  id: string
+  name: string
+  description: string
+}
+
 export interface ScenarioResult {
   name: string
   total_skus: number

@@ -35,7 +35,7 @@ export default function Dashboard() {
       <h1 className="text-2xl font-bold mb-6">Dashboard</h1>
 
       {/* Stats */}
-      <div className="grid grid-cols-4 gap-4 mb-8">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-8">
         {[
           { label: 'Total Designs', value: stats.total_designs || 0, color: 'bg-brand-50 text-brand-700' },
           { label: 'Scored', value: stats.designs_by_status?.scored || 0, color: 'bg-purple-50 text-purple-700' },
@@ -50,7 +50,7 @@ export default function Dashboard() {
       </div>
 
       {/* Quick actions */}
-      <div className="flex gap-3 mb-8">
+      <div className="flex flex-wrap gap-3 mb-8">
         <Link
           to="/studio"
           className="px-5 py-2.5 bg-brand-600 text-white rounded-lg font-medium hover:bg-brand-700 transition-colors"
@@ -67,7 +67,7 @@ export default function Dashboard() {
 
       {/* Recent designs */}
       <h2 className="text-lg font-semibold mb-4">Recent Designs</h2>
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {designs.map((d) => (
           <Link
             key={d.design_id}

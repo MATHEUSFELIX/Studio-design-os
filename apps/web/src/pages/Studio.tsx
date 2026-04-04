@@ -83,7 +83,7 @@ export default function Studio() {
     <div>
       <h1 className="text-2xl font-bold mb-6">Design Studio</h1>
 
-      <div className="grid grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-8">
         {/* Left: Upload & Controls */}
         <div className="space-y-6">
           {/* Upload */}
