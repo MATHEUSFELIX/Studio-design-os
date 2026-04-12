@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import api from '@/services/api'
+import { useModelStore } from '@/stores/modelStore'
 import type { ProviderStatus } from '@/types/design'
 import { Plus } from 'lucide-react'
 
@@ -66,6 +67,7 @@ export default function Admin() {
   const [imageProviders, setImageProviders] = useState<ProviderStatus[]>([])
   const [textProviders, setTextProviders] = useState<ProviderStatus[]>([])
   const [loading, setLoading] = useState(true)
+  const fetchModels = useModelStore((s) => s.fetchModels)
   const [providersLoading, setProvidersLoading] = useState(false)
   const [configModal, setConfigModal] = useState<string | null>(null)
   const [configForm, setConfigForm] = useState({ api_key: '', api_base_url: '', default_model: '' })
@@ -85,36 +87,25 @@ export default function Admin() {
   const loadProviders = async () => {
     setProvidersLoading(true)
     try {
-      const storedImage = localStorage.getItem('admin_image_providers')
-      const storedText = localStorage.getItem('admin_text_providers')
+      const [imgRes, txtRes] = await Promise.all([
+        api.get('/api/providers/image'),
+        api.get('/api/providers/text'),
+      ])
 
-      let finalImgs = defaultImageProviders;
-      let finalTxts = defaultTextProviders;
+      const apiImgs = (imgRes.data || []) as ProviderStatus[]
+      const apiTxts = (txtRes.data || []) as ProviderStatus[]
 
-      if (storedImage && storedText) {
-        const parsedImg = JSON.parse(storedImage) as ProviderStatus[];
-        const parsedTxt = JSON.parse(storedText) as ProviderStatus[];
-        
-        const customImgs = parsedImg.filter(p => !defaultImageProviders.some(d => d.provider_id === p.provider_id) && p.provider_id.includes('custom'));
-        const customTxts = parsedTxt.filter(p => !defaultTextProviders.some(d => d.provider_id === p.provider_id) && p.provider_id.includes('custom'));
-
-        finalImgs = defaultImageProviders.map(def => {
-          const existing = parsedImg.find(p => p.provider_id === def.provider_id);
-          return existing ? { ...def, is_healthy: existing.is_healthy } : def;
-        }).concat(customImgs);
-
-        finalTxts = defaultTextProviders.map(def => {
-          const existing = parsedTxt.find(p => p.provider_id === def.provider_id);
-          return existing ? { ...def, is_healthy: existing.is_healthy } : def;
-        }).concat(customTxts);
+      // Merge: use API data for known providers, keep defaults for any not yet configured
+      const mergeWithDefaults = (apiList: ProviderStatus[], defaults: ProviderStatus[]) => {
+        const apiIds = new Set(apiList.map(p => p.provider_id))
+        const defaultsNotInApi = defaults.filter(d => !apiIds.has(d.provider_id))
+        return [...apiList, ...defaultsNotInApi]
       }
 
-      setImageProviders(finalImgs)
-      setTextProviders(finalTxts)
-      localStorage.setItem('admin_image_providers', JSON.stringify(finalImgs))
-      localStorage.setItem('admin_text_providers', JSON.stringify(finalTxts))
+      setImageProviders(mergeWithDefaults(apiImgs, defaultImageProviders))
+      setTextProviders(mergeWithDefaults(apiTxts, defaultTextProviders))
     } catch {
-      // Fail-safe
+      // API offline — fall back to static defaults (all shown as offline)
       setImageProviders(defaultImageProviders)
       setTextProviders(defaultTextProviders)
     }
@@ -135,14 +126,11 @@ export default function Admin() {
   const handleConfigure = async (providerId: string) => {
     setConfigSaving(true)
     
-    // Simulating Network Connection Test (validating API Key latency)
-    await new Promise(resolve => setTimeout(resolve, 1500))
-
     try {
-      const hasKey = !!configForm.api_key.trim(); // Se inseriu uma chave, marcamos como saudavel (Online)
-
       if (providerId.startsWith('new-')) {
+        // Custom provider — still local-only (no backend mapping for custom)
         const type = providerId.split('-')[1]
+        const hasKey = !!configForm.api_key.trim()
         const newProv: ProviderStatus = {
           provider_id: configForm.default_model || `custom-${Date.now()}`,
           display_name: configForm.default_model ? `Custom API (${configForm.default_model})` : 'New Custom API Provider',
@@ -151,39 +139,40 @@ export default function Admin() {
           is_enabled: true,
           is_healthy: hasKey
         }
-        
-        let updatedImages = imageProviders
-        let updatedTexts = textProviders
-
-        if (type === 'image') {
-          updatedImages = [...imageProviders, newProv]
-          setImageProviders(updatedImages)
-        } else {
-          updatedTexts = [...textProviders, newProv]
-          setTextProviders(updatedTexts)
-        }
-        
-        localStorage.setItem('admin_image_providers', JSON.stringify(updatedImages))
-        localStorage.setItem('admin_text_providers', JSON.stringify(updatedTexts))
-
+        if (type === 'image') setImageProviders(prev => [...prev, newProv])
+        else setTextProviders(prev => [...prev, newProv])
       } else {
-        const updateStatus = (provs: ProviderStatus[]) => provs.map(p => {
-          if (p.provider_id === providerId) return { ...p, is_healthy: hasKey }
-          return p
-        })
+        // Real backend provider — POST key to /api/providers/configure
+        const configPayload: Record<string, string | boolean> = {
+          provider_id: providerId,
+          api_key: configForm.api_key,
+          is_enabled: true,
+        }
+        if (configForm.api_base_url) configPayload['api_base_url'] = configForm.api_base_url
+        if (configForm.default_model) configPayload['default_model'] = configForm.default_model
 
-        const newImgs = updateStatus(imageProviders)
-        const newTxts = updateStatus(textProviders)
+        const res = await api.post('/api/providers/configure', configPayload)
+        const { is_healthy } = res.data
 
-        setImageProviders(newImgs)
-        setTextProviders(newTxts)
+        // Update local state to reflect the new health status
+        const updateStatus = (provs: ProviderStatus[]) =>
+          provs.map(p => p.provider_id === providerId ? { ...p, is_healthy } : p)
+        setImageProviders(prev => updateStatus(prev))
+        setTextProviders(prev => updateStatus(prev))
 
-        localStorage.setItem('admin_image_providers', JSON.stringify(newImgs))
-        localStorage.setItem('admin_text_providers', JSON.stringify(newTxts))
+        if (is_healthy) {
+          // Refresh global model selector so the new provider appears in the sidebar
+          // Reset cache TTL to force a fresh fetch
+          useModelStore.setState({ lastFetched: null })
+          await fetchModels()
+        }
       }
+
       setConfigModal(null)
       setConfigForm({ api_key: '', api_base_url: '', default_model: '' })
-    } catch { /* ignore */ }
+    } catch (err: any) {
+      alert(`Falha ao configurar provider: ${err?.response?.data?.detail || err.message}`)
+    }
     setConfigSaving(false)
   }
 
