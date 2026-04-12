@@ -175,14 +175,19 @@ class GoogleImagenProvider(ImageProvider):
             model = request.model or self._default_model
             return await self._generate_imagen(model, request)
 
+        # ── Structured prompt: separate WHAT TO CHANGE from WHAT TO KEEP ────────
+        # Mixing both in a single paragraph confuses the model and it defaults to
+        # reproducing the reference unchanged.  Using explicit sections forces it
+        # to actually apply the capture change.
         edit_prompt = (
-            "You are a professional fashion photographer. "
-            "The attached image is a reference shot from an ongoing photoshoot. "
-            "Generate a new photograph of THE EXACT SAME PERSON wearing THE EXACT SAME OUTFIT "
-            "— identical face, hair, skin tone, clothing colors, cut, fabric, and every detail. "
-            f"Apply ONLY this change to the photography setup: {request.prompt}. "
-            "The result must look like another frame from the same session: same model, same clothes, "
-            "different angle/lighting/framing as specified. High-end fashion editorial quality."
+            f"NEW PHOTOGRAPH REQUIRED — different from the reference.\n\n"
+            f"PHOTOGRAPHY CHANGE TO APPLY:\n{request.prompt}\n\n"
+            f"WHAT MUST STAY IDENTICAL (do not change any of these):\n"
+            f"- The exact same person: same face, age, hair color/cut, skin tone, expression\n"
+            f"- The exact same outfit: same garment type, color, fabric, cut, fit, every detail\n"
+            f"- Same overall fashion editorial quality\n\n"
+            f"OUTPUT: A high-quality fashion photo that looks like it was taken during the same "
+            f"photoshoot session but with the camera setup described above."
         )
 
         b64_image = base64.b64encode(request.reference_image_bytes).decode()

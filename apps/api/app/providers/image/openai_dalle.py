@@ -157,12 +157,13 @@ class OpenAIDalleProvider(ImageProvider):
         client = self._get_client()
 
         edit_prompt = (
-            "Professional fashion photographer. "
-            "Reference image shows a specific model wearing a specific outfit. "
-            "Generate a new photograph of THE EXACT SAME PERSON wearing THE EXACT SAME OUTFIT "
-            "— identical face, hair, skin, every clothing detail, colors, cut. "
-            f"Change ONLY the photography setup: {request.prompt}. "
-            "Must look like another frame from the same photoshoot."
+            f"NEW PHOTOGRAPH REQUIRED — different from the reference image.\n\n"
+            f"PHOTOGRAPHY CHANGE TO APPLY:\n{request.prompt}\n\n"
+            f"WHAT MUST STAY IDENTICAL:\n"
+            f"- Same person: face, age, hair color/style, skin tone\n"
+            f"- Same outfit: every garment, color, fabric, cut, fit\n\n"
+            f"OUTPUT: Fashion editorial photo from the same photoshoot session "
+            f"but with the camera setup described above applied."
         )
 
         # ── 1. Try gpt-image-1 native edit ────────────────────────────────────
@@ -190,20 +191,17 @@ class OpenAIDalleProvider(ImageProvider):
         description = await self._describe_reference_image(request.reference_image_bytes)
 
         if description:
-            # Build a rich prompt: detailed description of the subject + only the
-            # capture-config changes. This gives DALL-E 3 the best chance of
-            # reproducing the same look.
             dalle3_prompt = (
-                f"Professional fashion editorial photograph. "
-                f"{description}. "
-                f"Photography setup: {request.prompt}. "
-                f"High-end fashion magazine quality, sharp focus, same model and outfit as described."
+                f"Fashion editorial photograph. "
+                f"Photography setup — APPLY THIS: {request.prompt}. "
+                f"Subject and outfit (keep EXACTLY as described): {description}. "
+                f"High-end fashion magazine quality, sharp focus."
             )
         else:
             dalle3_prompt = (
-                f"Professional fashion editorial photograph. "
-                f"Same person, same outfit. Photography setup: {request.prompt}. "
-                f"Fashion magazine quality."
+                f"Fashion editorial photograph. "
+                f"Photography setup: {request.prompt}. "
+                f"Same person and outfit from the reference. Fashion magazine quality."
             )
 
         model = "dall-e-3"

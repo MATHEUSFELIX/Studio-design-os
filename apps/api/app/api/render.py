@@ -119,8 +119,11 @@ async def ai_render_task(design_id: str, job_id: str, prompt: str, provider_id: 
     update_job(job_id, status="processing", progress=10, step="Preparando geração…")
 
     # ── Load the original sketch as reference image ───────────────────────────
+    # Pass the ORIGINAL prompt (capture config) unchanged to _try_generate.
+    # Each provider's _generate_with_reference() will frame its own "keep same
+    # person/outfit" instructions — keeping them separate from the capture config
+    # so the model clearly understands WHAT to change vs WHAT to keep.
     reference_bytes: bytes | None = None
-    reference_prompt = prompt
 
     async with async_session() as db:
         result = await db.execute(select(Design).where(Design.design_id == uuid.UUID(design_id)))
@@ -132,22 +135,11 @@ async def ai_render_task(design_id: str, job_id: str, prompt: str, provider_id: 
                     reference_bytes = f.read()
                 update_job(job_id, progress=15, step="Sketch carregado como referência…")
 
-    # ── Build reference-aware prompt ──────────────────────────────────────────
-    if reference_bytes:
-        reference_prompt = (
-            f"Fashion photography session. "
-            f"Keep THE EXACT SAME MODEL (person) and THE IDENTICAL OUTFIT from the reference image — "
-            f"same face, same hair, same skin, same clothing colors, cut, fabric, and every detail. "
-            f"Do NOT alter the model's appearance or clothing in any way. "
-            f"Apply ONLY this change to the photography setup: {prompt}. "
-            f"Result must look like another shot from the same photoshoot."
-        )
-
     registry = get_registry()
     update_job(job_id, progress=20, step="Selecionando provedor de imagem…")
 
     img_bytes, used_provider = await _try_generate(
-        registry, provider_id, reference_prompt, job_id,
+        registry, provider_id, prompt, job_id,   # ← original prompt, no wrapping
         reference_image_bytes=reference_bytes,
     )
 
