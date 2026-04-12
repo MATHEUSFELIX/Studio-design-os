@@ -43,65 +43,83 @@ def _save_render(data: bytes, design_id: str) -> str:
 
 # ── Background tasks ──────────────────────────────────────────────────────────
 
-async def ai_render_task(design_id: str, job_id: str, prompt: str, provider_id: str | None = None):
+async def _try_generate(registry, provider_id: str | None, prompt: str, job_id: str) -> tuple[bytes | None, str | None]:
     """
-    Attempts to render using a healthy image provider (DALL-E, Imagen, etc.).
-    Falls back to the PIL mock if no provider is available.
+    Try every configured image provider in order.
+    Returns (image_bytes, provider_id_used) or (None, None) if all fail.
+    preferred provider_id is tried first; failures silently fall through.
     """
-    from app.providers.registry import get_registry
     from app.providers.base import ImageGenerationRequest
 
-    update_job(job_id, status="processing", progress=10, step="Selecting image provider…")
+    req = ImageGenerationRequest(
+        prompt=prompt,
+        width=1024,
+        height=1024,
+        num_images=1,
+        num_steps=30,
+    )
 
-    registry = get_registry()
-
-    # Resolve provider
-    provider = None
+    # Build ordered candidate list: preferred first, then the rest
+    candidates = list(registry._image_providers.values())
     if provider_id:
-        p = registry.get_image_provider(provider_id)
-        if p and await p.health_check():
-            provider = p
+        preferred = registry.get_image_provider(provider_id)
+        if preferred:
+            candidates = [preferred] + [p for p in candidates if p.provider_id != provider_id]
 
-    if not provider:
-        provider = await registry.get_healthy_image_provider()
-
-    if provider:
-        update_job(job_id, progress=30, step=f"Generating with {provider.display_name}…")
+    for p in candidates:
+        cfg = registry._configs.get(p.provider_id)
+        if cfg and not cfg.is_enabled:
+            continue
         try:
-            req = ImageGenerationRequest(
-                prompt=prompt,
-                width=1024,
-                height=1024,
-                num_images=1,
-                num_steps=30,
-            )
-            result = await provider.generate_image(req)
+            if not await p.health_check():
+                continue
+        except Exception:
+            continue
 
+        update_job(job_id, progress=30, step=f"Gerando com {p.display_name}…")
+        try:
+            result = await p.generate_image(req)
             if result.success:
-                update_job(job_id, progress=75, step="Saving render…")
-
                 if result.image_urls:
                     img_bytes = await _download_image(result.image_urls[0])
                 elif result.image_data:
                     img_bytes = result.image_data[0]
                 else:
-                    raise RuntimeError("Provider returned no image data")
-
-                render_url = _save_render(img_bytes, design_id)
-                await _update_design_render(design_id, render_url)
-                update_job(job_id, status="completed", progress=100, step="Done", result={
-                    "design_id": design_id,
-                    "render_url": render_url,
-                    "provider": provider.provider_id,
-                })
-                return
+                    continue
+                return img_bytes, p.provider_id
             else:
-                update_job(job_id, progress=40, step=f"Provider error: {result.error} — falling back…")
+                update_job(job_id, step=f"{p.display_name} falhou ({result.error}) — tentando próximo…")
         except Exception as e:
-            update_job(job_id, progress=40, step=f"Provider failed: {e} — falling back to mock…")
+            update_job(job_id, step=f"{p.display_name} erro ({e}) — tentando próximo…")
+
+    return None, None
+
+
+async def ai_render_task(design_id: str, job_id: str, prompt: str, provider_id: str | None = None):
+    """
+    Attempts to render using a healthy image provider (DALL-E, Imagen, etc.).
+    Falls back to the PIL mock only if ALL providers fail.
+    """
+    from app.providers.registry import get_registry
+
+    update_job(job_id, status="processing", progress=10, step="Selecionando provedor de imagem…")
+
+    registry = get_registry()
+    img_bytes, used_provider = await _try_generate(registry, provider_id, prompt, job_id)
+
+    if img_bytes:
+        update_job(job_id, progress=75, step="Salvando render…")
+        render_url = _save_render(img_bytes, design_id)
+        await _update_design_render(design_id, render_url)
+        update_job(job_id, status="completed", progress=100, step="Concluído", result={
+            "design_id": design_id,
+            "render_url": render_url,
+            "provider": used_provider,
+        })
+        return
 
     # ── Mock fallback (PIL filters) ───────────────────────────────────────────
-    update_job(job_id, progress=50, step="No AI provider available — using mock render…")
+    update_job(job_id, progress=50, step="Nenhum provedor de IA disponível — usando render mock…")
     await _mock_render_fallback(design_id, job_id, prompt)
 
 
@@ -163,70 +181,35 @@ async def text_to_image_task(job_id: str, prompt: str, provider_id: str | None =
     """
     Standalone text-to-image (no design required).
     Result stored as an absolute URL or relative path in job.result.image_url.
+    Tries every configured provider before failing.
     """
     from app.providers.registry import get_registry
-    from app.providers.base import ImageGenerationRequest
 
-    update_job(job_id, status="processing", progress=15, step="Selecting image provider…")
+    update_job(job_id, status="processing", progress=15, step="Selecionando provedor de imagem…")
 
     registry = get_registry()
+    img_bytes, used_provider = await _try_generate(registry, provider_id, prompt, job_id)
 
-    provider = None
-    if provider_id:
-        p = registry.get_image_provider(provider_id)
-        if p and await p.health_check():
-            provider = p
-    if not provider:
-        provider = await registry.get_healthy_image_provider()
-
-    if not provider:
-        update_job(job_id, status="failed", error="No image provider available. Configure an API key.")
+    if not img_bytes:
+        update_job(job_id, status="failed", error="Nenhum provedor de imagem disponível. Configure uma API key.")
         return
 
-    update_job(job_id, progress=30, step=f"Generating with {provider.display_name}…")
-    try:
-        req = ImageGenerationRequest(
-            prompt=prompt,
-            width=1024,
-            height=1024,
-            num_images=1,
-            num_steps=30,
-        )
-        result = await provider.generate_image(req)
+    update_job(job_id, progress=80, step="Salvando imagem…")
 
-        if not result.success:
-            update_job(job_id, status="failed", error=result.error or "Generation failed")
-            return
+    gen_dir = os.path.join(settings.storage_local_path, "generated")
+    os.makedirs(gen_dir, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+    filename = f"gen_{ts}_{job_id[:8]}.png"
+    save_path = os.path.join(gen_dir, filename)
+    with open(save_path, "wb") as f:
+        f.write(img_bytes)
 
-        update_job(job_id, progress=80, step="Saving image…")
-
-        # Save to a shared "generated" folder (not tied to any design)
-        gen_dir = os.path.join(settings.storage_local_path, "generated")
-        os.makedirs(gen_dir, exist_ok=True)
-        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
-        filename = f"gen_{ts}_{job_id[:8]}.png"
-
-        if result.image_urls:
-            img_bytes = await _download_image(result.image_urls[0])
-        elif result.image_data:
-            img_bytes = result.image_data[0]
-        else:
-            update_job(job_id, status="failed", error="No image data returned")
-            return
-
-        save_path = os.path.join(gen_dir, filename)
-        with open(save_path, "wb") as f:
-            f.write(img_bytes)
-
-        image_url = f"generated/{filename}"
-        update_job(job_id, status="completed", progress=100, step="Done", result={
-            "image_url": image_url,
-            "render_url": image_url,   # alias so frontend works with both keys
-            "provider": provider.provider_id,
-        })
-
-    except Exception as e:
-        update_job(job_id, status="failed", error=str(e))
+    image_url = f"generated/{filename}"
+    update_job(job_id, status="completed", progress=100, step="Concluído", result={
+        "image_url": image_url,
+        "render_url": image_url,
+        "provider": used_provider,
+    })
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -301,10 +284,10 @@ async def generate_sketch_from_prompt_task(
 ):
     """
     Generate an image from a text prompt using AI, then save it as a Design sketch.
+    Tries every configured provider before failing.
     job.result → { design_id, sketch_url, provider }
     """
     from app.providers.registry import get_registry
-    from app.providers.base import ImageGenerationRequest
     from app.database import async_session
     from PIL import Image
     import io as _io
@@ -312,44 +295,15 @@ async def generate_sketch_from_prompt_task(
     update_job(job_id, status="processing", progress=10, step="Selecionando provedor de imagem…")
 
     registry = get_registry()
+    img_bytes, used_provider = await _try_generate(registry, provider_id, prompt, job_id)
 
-    provider = None
-    if provider_id:
-        p = registry.get_image_provider(provider_id)
-        if p and await p.health_check():
-            provider = p
-    if not provider:
-        provider = await registry.get_healthy_image_provider()
-
-    if not provider:
-        update_job(job_id, status="failed", error="No image provider available. Configure an API key.")
+    if not img_bytes:
+        update_job(job_id, status="failed", error="Nenhum provedor de imagem disponível. Configure uma API key.")
         return
 
-    update_job(job_id, progress=25, step=f"Gerando sketch com {provider.display_name}…")
+    update_job(job_id, progress=65, step="Salvando sketch…")
+
     try:
-        req = ImageGenerationRequest(
-            prompt=prompt,
-            width=1024,
-            height=1024,
-            num_images=1,
-            num_steps=30,
-        )
-        result = await provider.generate_image(req)
-
-        if not result.success:
-            update_job(job_id, status="failed", error=result.error or "Generation failed")
-            return
-
-        update_job(job_id, progress=65, step="Salvando sketch…")
-
-        if result.image_urls:
-            img_bytes = await _download_image(result.image_urls[0])
-        elif result.image_data:
-            img_bytes = result.image_data[0]
-        else:
-            update_job(job_id, status="failed", error="No image data returned")
-            return
-
         # Process and resize
         design_id = str(uuid.uuid4())
         sketch_dir = os.path.join(settings.storage_local_path, "sketches", brand_id, design_id)
@@ -385,7 +339,7 @@ async def generate_sketch_from_prompt_task(
         update_job(job_id, status="completed", progress=100, step="Sketch criado!", result={
             "design_id": design_id,
             "sketch_url": sketch_url,
-            "provider": provider.provider_id,
+            "provider": used_provider,
         })
 
     except Exception as e:

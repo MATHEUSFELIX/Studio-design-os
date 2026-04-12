@@ -51,7 +51,25 @@ class GoogleImagenProvider(ImageProvider):
         )
 
     async def health_check(self) -> bool:
-        return bool(self._api_key)
+        """
+        Returns True only if the API key is valid AND at least one image-generation
+        capable Gemini model is available for this account.
+        A standard Google AI Studio key may not have access to image-gen models.
+        """
+        if not self._api_key:
+            return False
+        client = self._get_client()
+        try:
+            resp = await client.get(f"/models?key={self._api_key}", timeout=10.0)
+            if resp.status_code != 200:
+                return False
+            available = {
+                m.get("name", "").split("/")[-1]
+                for m in resp.json().get("models", [])
+            }
+            return bool(available & set(_GEMINI_IMAGE_MODELS))
+        except Exception:
+            return False
 
     async def list_models(self) -> list[dict]:
         return [
