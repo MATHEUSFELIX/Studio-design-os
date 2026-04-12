@@ -42,6 +42,7 @@ export default function Studio() {
   const [rendering, setRendering] = useState(false)
   const [progress, setProgress] = useState(0)
   const [step, setStep] = useState('')
+  const [usedProvider, setUsedProvider] = useState<string | null>(null)
   const [attributes, setAttributes] = useState({
     categoria: 'dresses',
     silhueta: 'A-line',
@@ -98,10 +99,24 @@ export default function Studio() {
     setProgress(0)
     setStep('Iniciando geração...')
     setVariations([])
+    setUsedProvider(null)
 
-    const promptsToRun = styleSettings?.individualPrompts && styleSettings.individualPrompts.length > 0
-      ? styleSettings.individualPrompts.map(p => `${prompt.trim()}, ${p}`)
-      : [styleSettings?.suggestedPromptAdditions ? `${prompt.trim()}, ${styleSettings.suggestedPromptAdditions}` : prompt.trim()]
+    // Build per-variation prompts AND labels (the capture config part only)
+    const styleExtensions = styleSettings?.individualPrompts && styleSettings.individualPrompts.length > 0
+      ? styleSettings.individualPrompts
+      : styleSettings?.suggestedPromptAdditions
+        ? [styleSettings.suggestedPromptAdditions]
+        : ['']
+
+    const promptsToRun = styleExtensions.map(ext => ext ? `${prompt.trim()}, ${ext}` : prompt.trim())
+
+    // Human-readable short label for each capture config
+    const labelFor = (ext: string, idx: number): string => {
+      if (!ext) return idx === 0 ? 'Principal' : `Versão ${idx + 1}`
+      // Take up to first 3 comma-separated tokens from the style extension
+      const parts = ext.split(',').map(s => s.trim()).filter(Boolean)
+      return parts.slice(0, 2).join(' · ').slice(0, 40) || `Config ${idx + 1}`
+    }
 
     // ── Helper: poll a job and resolve with its result ─────────────────────
     const pollJobAsync = (jobId: string): Promise<Record<string, string>> =>
@@ -127,7 +142,11 @@ export default function Studio() {
       })
 
     // ── Helper: fire-and-forget poll for render variations ─────────────────
-    const pollRenderJob = (jobId: string, idx: number, total: number, onDone: (url: string) => void) => {
+    const pollRenderJob = (
+      jobId: string, idx: number, total: number,
+      label: string, captureType: string,
+      onDone: (url: string, provider: string) => void,
+    ) => {
       const poll = setInterval(async () => {
         try {
           const jobRes = await api.get(`/api/v1/jobs/${jobId}`)
@@ -135,9 +154,10 @@ export default function Studio() {
           if (idx === 0) { setProgress(job.progress_percent || 0); setStep(job.current_step || '') }
           if (job.status === 'completed') {
             clearInterval(poll)
-            const result = job.result as { render_url?: string; image_url?: string }
+            const result = job.result as { render_url?: string; image_url?: string; provider?: string }
             const url = result?.render_url || result?.image_url || ''
-            if (url) onDone(url)
+            const provider = result?.provider || ''
+            if (url) onDone(url, provider)
             if (idx === total - 1) { setProgress(100); setStep(''); setRendering(false) }
           } else if (job.status === 'failed') {
             clearInterval(poll)
@@ -149,6 +169,18 @@ export default function Studio() {
           if (idx === total - 1) setRendering(false)
         }
       }, 1000)
+    }
+
+    // Provider display name map
+    const providerLabel = (id: string) => {
+      const map: Record<string, string> = {
+        openai_dalle: 'OpenAI DALL-E',
+        google_imagen: 'Google Imagen',
+        stability: 'Stability AI',
+        replicate: 'Replicate',
+        mock: 'Mock (PIL)',
+      }
+      return map[id] || id
     }
 
     try {
@@ -171,6 +203,7 @@ export default function Studio() {
           if (sketchResult.sketch_url) {
             setPreview(`/uploads/${sketchResult.sketch_url}`)
           }
+          if (sketchResult.provider) setUsedProvider(sketchResult.provider)
         }
       }
 
@@ -180,21 +213,36 @@ export default function Studio() {
         return
       }
 
-      // ── Step 2: Render the design ──────────────────────────────────────────
-      setStep('Renderizando design...')
+      // ── Step 2: Render all capture configurations ──────────────────────────
+      setStep('Renderizando...')
       setProgress(10)
 
       for (let idx = 0; idx < promptsToRun.length; idx++) {
         const singlePrompt = promptsToRun[idx]
+        const label = labelFor(styleExtensions[idx], idx)
+        const captureType = styleExtensions[idx]
+          ? styleExtensions[idx].split(',')[0].trim().slice(0, 20)
+          : 'render'
         try {
           const res = await api.post(`/api/v1/designs/${activeDesignId}/render`, {
             prompt: singlePrompt,
             ...(selectedModel ? { provider_id: selectedModel.provider_id } : {}),
           })
           const jobId = res.data.data.job_id
-          pollRenderJob(jobId, idx, promptsToRun.length, (url) => {
+          pollRenderJob(jobId, idx, promptsToRun.length, label, captureType, (url, provider) => {
+            // Show fallback notice if provider differs from selected
+            if (provider && selectedModel && provider !== selectedModel.provider_id) {
+              setStep(`✓ Gerado com ${providerLabel(provider)} (${providerLabel(selectedModel.provider_id)} indisponível)`)
+              setTimeout(() => setStep(''), 4000)
+            }
+            setUsedProvider(provider)
             if (idx === 0) setRenderUrl(url)
-            else setVariations(prev => [...prev, { id: `var-${Date.now()}-${idx}`, url, type: 'style', name: `Config ${idx + 1}` }])
+            else setVariations(prev => [...prev, {
+              id: `var-${Date.now()}-${idx}`,
+              url,
+              type: captureType,
+              name: label,
+            }])
           })
         } catch {
           if (idx === promptsToRun.length - 1) setRendering(false)
@@ -436,7 +484,18 @@ export default function Studio() {
             >
               {rendering ? `Rendering... ${progress}%` : 'Generate HD Render'}
             </button>
-            {step && <p className="mt-3 text-xs text-slate-500 font-medium text-center animate-pulse">{step}</p>}
+            {step && (
+              <p className={`mt-3 text-xs font-medium text-center ${step.startsWith('✓') ? 'text-amber-600' : 'text-slate-500 animate-pulse'}`}>
+                {step}
+              </p>
+            )}
+            {usedProvider && !rendering && (
+              <p className="mt-1 text-[11px] text-center text-slate-400">
+                Gerado com <span className="font-semibold text-slate-600">{
+                  { openai_dalle: 'OpenAI DALL-E', google_imagen: 'Google Imagen', stability: 'Stability AI', mock: 'Mock (PIL)' }[usedProvider] || usedProvider
+                }</span>
+              </p>
+            )}
           </div>
         </div>
 
