@@ -62,6 +62,7 @@ class RenderRequest(BaseModel):
     prompt: str | None = "professional photoshoot, elegant fashion design, premium"
     negative_prompt: str | None = "blurry, low quality, distorted"
     num_inference_steps: int = 25
+    provider_id: str | None = None
 
 
 class ColorSwapRequest(BaseModel):

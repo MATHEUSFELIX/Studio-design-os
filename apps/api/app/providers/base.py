@@ -59,7 +59,8 @@ class ImageGenerationRequest(GenerationRequest):
     num_steps: int = 25
     seed: int | None = None
     style: str | None = None
-    input_image_url: str | None = None  # For img2img / variations
+    input_image_url: str | None = None        # For img2img / variations (URL)
+    reference_image_bytes: bytes | None = None # For img2img (raw bytes, preferred over URL)
 
 
 @dataclass

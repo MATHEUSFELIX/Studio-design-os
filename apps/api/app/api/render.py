@@ -43,11 +43,21 @@ def _save_render(data: bytes, design_id: str) -> str:
 
 # ── Background tasks ──────────────────────────────────────────────────────────
 
-async def _try_generate(registry, provider_id: str | None, prompt: str, job_id: str) -> tuple[bytes | None, str | None]:
+async def _try_generate(
+    registry,
+    provider_id: str | None,
+    prompt: str,
+    job_id: str,
+    reference_image_bytes: bytes | None = None,
+) -> tuple[bytes | None, str | None]:
     """
     Try every configured image provider in order.
     Returns (image_bytes, provider_id_used) or (None, None) if all fail.
     preferred provider_id is tried first; failures silently fall through.
+
+    When reference_image_bytes is supplied, the provider is asked to keep the
+    person/outfit from the reference and only change the capture setup described
+    in `prompt`.
     """
     from app.providers.base import ImageGenerationRequest
 
@@ -57,6 +67,7 @@ async def _try_generate(registry, provider_id: str | None, prompt: str, job_id: 
         height=1024,
         num_images=1,
         num_steps=30,
+        reference_image_bytes=reference_image_bytes,
     )
 
     # Build ordered candidate list: preferred first, then the rest
@@ -97,18 +108,51 @@ async def _try_generate(registry, provider_id: str | None, prompt: str, job_id: 
 
 async def ai_render_task(design_id: str, job_id: str, prompt: str, provider_id: str | None = None):
     """
-    Attempts to render using a healthy image provider (DALL-E, Imagen, etc.).
-    Falls back to the PIL mock only if ALL providers fail.
+    Attempts to render using a healthy image provider.
+    When the design has a sketch, loads it as a reference image so the AI keeps
+    the same person / outfit and only changes the photography setup.
+    Falls back to PIL mock only if ALL real providers fail.
     """
     from app.providers.registry import get_registry
+    from app.database import async_session
 
-    update_job(job_id, status="processing", progress=10, step="Selecionando provedor de imagem…")
+    update_job(job_id, status="processing", progress=10, step="Preparando geração…")
+
+    # ── Load the original sketch as reference image ───────────────────────────
+    reference_bytes: bytes | None = None
+    reference_prompt = prompt
+
+    async with async_session() as db:
+        result = await db.execute(select(Design).where(Design.design_id == uuid.UUID(design_id)))
+        design = result.scalar_one_or_none()
+        if design and design.sketch_url:
+            sketch_path = os.path.join(settings.storage_local_path, design.sketch_url)
+            if os.path.exists(sketch_path):
+                with open(sketch_path, "rb") as f:
+                    reference_bytes = f.read()
+                update_job(job_id, progress=15, step="Sketch carregado como referência…")
+
+    # ── Build reference-aware prompt ──────────────────────────────────────────
+    if reference_bytes:
+        reference_prompt = (
+            f"Fashion photography session. "
+            f"Keep THE EXACT SAME MODEL (person) and THE IDENTICAL OUTFIT from the reference image — "
+            f"same face, same hair, same skin, same clothing colors, cut, fabric, and every detail. "
+            f"Do NOT alter the model's appearance or clothing in any way. "
+            f"Apply ONLY this change to the photography setup: {prompt}. "
+            f"Result must look like another shot from the same photoshoot."
+        )
 
     registry = get_registry()
-    img_bytes, used_provider = await _try_generate(registry, provider_id, prompt, job_id)
+    update_job(job_id, progress=20, step="Selecionando provedor de imagem…")
+
+    img_bytes, used_provider = await _try_generate(
+        registry, provider_id, reference_prompt, job_id,
+        reference_image_bytes=reference_bytes,
+    )
 
     if img_bytes:
-        update_job(job_id, progress=75, step="Salvando render…")
+        update_job(job_id, progress=80, step="Salvando render…")
         render_url = _save_render(img_bytes, design_id)
         await _update_design_render(design_id, render_url)
         update_job(job_id, status="completed", progress=100, step="Concluído", result={
