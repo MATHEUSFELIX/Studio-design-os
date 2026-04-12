@@ -222,7 +222,7 @@ export default function Studio() {
   }
 
   const handleScore = async () => {
-    if (!designId && !prompt) return
+    if (!designId) return
     try {
       await api.post(`/api/v1/designs/${designId}/score`)
     } catch {}
