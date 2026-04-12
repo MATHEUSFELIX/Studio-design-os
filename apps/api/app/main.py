@@ -2,6 +2,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 
+# Load .env into os.environ BEFORE any settings or provider code runs.
+# pydantic-settings reads .env values into the model but does NOT populate
+# os.environ — load_dotenv() fills that gap so os.getenv() works everywhere.
+from dotenv import load_dotenv
+load_dotenv(override=False)  # override=False keeps real env vars (Docker) intact
+
 from app.config import get_settings
 from app.api import auth, designs, render, variations, scoring, assets, custom_styles, collections, jobs, health, admin, providers
 from app.middleware.error_handler import register_exception_handlers
