@@ -88,12 +88,8 @@ def _create_registry() -> ProviderRegistry:
 async def auto_configure_from_env(registry: ProviderRegistry | None = None) -> None:
     """Auto-configure providers from environment variables.
 
-    Checks both bare names (OPENAI_API_KEY) **and** VITE_-prefixed fallbacks
-    (VITE_OPENAI_API_KEY) so a single .env file works for both the frontend
-    and the FastAPI backend.  Also picks up per-provider default model and
-    custom base-URL overrides from environment variables.
-
-    Priority order for each slot: bare name → VITE_ name (first non-empty wins).
+    Checks both bare names (OPENAI_API_KEY) and VITE_-prefixed variants
+    (VITE_OPENAI_API_KEY) so a single .env works for both frontend and backend.
     """
     import os
 
@@ -101,94 +97,131 @@ async def auto_configure_from_env(registry: ProviderRegistry | None = None) -> N
         registry = get_registry()
 
     def _getenv(*names: str) -> str:
-        """Return the first non-empty value from the given env-var names."""
+        """Return the first non-empty value among the given env var names."""
         for name in names:
-            if name and (v := os.getenv(name, "").strip()):
-                return v
+            val = os.getenv(name, "").strip()
+            if val:
+                return val
         return ""
 
-    # Each entry: (provider_id, required_key_vars, optional_key_vars, url_vars, model_vars)
-    #
-    # required_key_vars  – if non-empty AND all resolve to "" → provider is skipped
-    # optional_key_vars  – checked for api_key even when the provider is not key-gated
-    #                      (e.g. Ollama works without a key locally but accepts one for cloud)
-    # url_vars           – checked in order; first non-empty wins for api_base_url
-    # model_vars         – checked in order; first non-empty wins for default_model
-    mappings: list[tuple[str, list[str], list[str], list[str], list[str]]] = [
-        # ── Image providers ──────────────────────────────────────────────────
-        ("openai_dalle",
-         ["OPENAI_API_KEY", "VITE_OPENAI_API_KEY"], [],
-         ["VITE_OPENAI_BASE_URL"],
-         ["VITE_OPENAI_MODEL"]),
-        ("stability",
-         ["STABILITY_API_KEY"], [], [], []),
-        ("replicate",
-         ["REPLICATE_API_TOKEN"], [], [], []),
-        ("fal_ai",
-         ["FAL_KEY"], [], [], []),
-        ("huggingface_image",
-         ["HF_API_TOKEN"], [], [], []),
-        ("together_image",
-         ["TOGETHER_API_KEY"], [], [], []),
-        ("google_imagen",
-         ["GOOGLE_AI_API_KEY", "VITE_GEMINI_API_KEY"], [], [], []),
-        ("comfyui",
-         [], [], ["COMFYUI_BASE_URL"], []),
-        ("automatic1111",
-         [], [], ["A1111_BASE_URL"], []),
-        # ── Text providers ───────────────────────────────────────────────────
-        ("openai_text",
-         ["OPENAI_API_KEY", "VITE_OPENAI_API_KEY"], [],
-         ["VITE_OPENAI_BASE_URL"],
-         ["VITE_OPENAI_MODEL"]),
-        ("anthropic",
-         ["ANTHROPIC_API_KEY", "VITE_ANTHROPIC_API_KEY"], [],
-         [],
-         ["VITE_ANTHROPIC_MODEL"]),
-        ("google_gemini",
-         ["GOOGLE_AI_API_KEY", "VITE_GEMINI_API_KEY"], [],
-         [],
-         ["VITE_GEMINI_MODEL"]),
-        ("mistral",
-         ["MISTRAL_API_KEY"], [], [], []),
-        ("deepseek",
-         ["DEEPSEEK_API_KEY"], [], [], []),
-        ("cohere",
-         ["COHERE_API_KEY"], [], [], []),
-        ("xai_grok",
-         ["XAI_API_KEY"], [], [], []),
-        ("groq",
-         ["GROQ_API_KEY"], [], [], []),
-        ("together_text",
-         ["TOGETHER_API_KEY"], [], [], []),
-        # ── Local / Cloud hybrid providers ────────────────────────────────────
-        # Ollama: no required key (works locally), optional key for cloud mode.
-        # When the key is present, OllamaProvider.initialize() switches to cloud
-        # mode (is_local=False, OpenAI-compat endpoint, Bearer auth).
-        ("ollama",
-         [], ["OLLAMA_API_KEY", "VITE_OLLAMA_API_KEY"],
-         ["OLLAMA_BASE_URL", "VITE_OLLAMA_BASE_URL"],
-         ["OLLAMA_MODEL", "VITE_OLLAMA_MODEL"]),
-        ("llamacpp",
-         [], [], ["LLAMACPP_BASE_URL"], []),
-    ]
+    # provider_id ->
+    #   (key_vars: list[str], url_vars: list[str], model_vars: list[str])
+    # Each list is checked in order; first non-empty value wins.
+    env_mappings: dict[str, tuple[list[str], list[str], list[str]]] = {
+        "openai_dalle": (
+            ["OPENAI_API_KEY", "VITE_OPENAI_API_KEY"],
+            ["OPENAI_BASE_URL", "VITE_OPENAI_BASE_URL"],
+            ["OPENAI_IMAGE_MODEL", "VITE_OPENAI_IMAGE_MODEL"],
+        ),
+        "openai_text": (
+            ["OPENAI_API_KEY", "VITE_OPENAI_API_KEY"],
+            ["OPENAI_BASE_URL", "VITE_OPENAI_BASE_URL"],
+            ["OPENAI_MODEL", "VITE_OPENAI_MODEL"],
+        ),
+        "stability": (
+            ["STABILITY_API_KEY", "VITE_STABILITY_API_KEY"],
+            [],
+            [],
+        ),
+        "replicate": (
+            ["REPLICATE_API_TOKEN", "VITE_REPLICATE_API_TOKEN"],
+            [],
+            [],
+        ),
+        "fal_ai": (
+            ["FAL_KEY", "VITE_FAL_KEY"],
+            [],
+            [],
+        ),
+        "huggingface_image": (
+            ["HF_API_TOKEN", "VITE_HF_API_TOKEN"],
+            [],
+            [],
+        ),
+        "together_image": (
+            ["TOGETHER_API_KEY", "VITE_TOGETHER_API_KEY"],
+            [],
+            [],
+        ),
+        "together_text": (
+            ["TOGETHER_API_KEY", "VITE_TOGETHER_API_KEY"],
+            [],
+            [],
+        ),
+        # Gemini API key works for both google_imagen (generateContent) and google_gemini
+        "google_imagen": (
+            ["GOOGLE_AI_API_KEY", "VITE_GEMINI_API_KEY", "GEMINI_API_KEY"],
+            [],
+            ["GEMINI_IMAGE_MODEL", "VITE_GEMINI_IMAGE_MODEL"],
+        ),
+        "google_gemini": (
+            ["GOOGLE_AI_API_KEY", "VITE_GEMINI_API_KEY", "GEMINI_API_KEY"],
+            [],
+            ["GEMINI_MODEL", "VITE_GEMINI_MODEL"],
+        ),
+        "anthropic": (
+            ["ANTHROPIC_API_KEY", "VITE_ANTHROPIC_API_KEY"],
+            [],
+            ["ANTHROPIC_MODEL", "VITE_ANTHROPIC_MODEL"],
+        ),
+        "mistral": (
+            ["MISTRAL_API_KEY", "VITE_MISTRAL_API_KEY"],
+            [],
+            [],
+        ),
+        "deepseek": (
+            ["DEEPSEEK_API_KEY", "VITE_DEEPSEEK_API_KEY"],
+            [],
+            [],
+        ),
+        "cohere": (
+            ["COHERE_API_KEY", "VITE_COHERE_API_KEY"],
+            [],
+            [],
+        ),
+        "xai_grok": (
+            ["XAI_API_KEY", "VITE_XAI_API_KEY"],
+            [],
+            [],
+        ),
+        "groq": (
+            ["GROQ_API_KEY", "VITE_GROQ_API_KEY"],
+            [],
+            [],
+        ),
+        # Local / cloud providers — key is optional, URL may be set
+        "ollama": (
+            ["OLLAMA_API_KEY", "VITE_OLLAMA_API_KEY"],
+            ["OLLAMA_BASE_URL", "VITE_OLLAMA_BASE_URL"],
+            ["OLLAMA_MODEL", "VITE_OLLAMA_MODEL"],
+        ),
+        "llamacpp": (
+            [],
+            ["LLAMACPP_BASE_URL"],
+            [],
+        ),
+        "comfyui": (
+            [],
+            ["COMFYUI_BASE_URL"],
+            [],
+        ),
+        "automatic1111": (
+            [],
+            ["A1111_BASE_URL"],
+            [],
+        ),
+    }
 
-    for provider_id, req_key_vars, opt_key_vars, url_vars, model_vars in mappings:
-        # Resolve API key: required slot first, then optional slot
-        api_key       = _getenv(*req_key_vars) if req_key_vars else ""
-        if not api_key and opt_key_vars:
-            api_key   = _getenv(*opt_key_vars)
-        base_url      = _getenv(*url_vars)   if url_vars   else ""
+    for provider_id, (key_vars, url_vars, model_vars) in env_mappings.items():
+        api_key = _getenv(*key_vars) if key_vars else ""
+        base_url = _getenv(*url_vars) if url_vars else ""
         default_model = _getenv(*model_vars) if model_vars else ""
 
-        # Skip providers that need a key but don't have one
-        if req_key_vars and not api_key:
+        # Cloud providers without any key → skip
+        if key_vars and not api_key:
             continue
 
-        provider = (
-            registry._image_providers.get(provider_id)
-            or registry._text_providers.get(provider_id)
-        )
+        provider = registry._image_providers.get(provider_id) or registry._text_providers.get(provider_id)
         if not provider:
             continue
 
@@ -196,17 +229,14 @@ async def auto_configure_from_env(registry: ProviderRegistry | None = None) -> N
             provider_id=provider_id,
             display_name=provider.display_name,
             api_key=api_key,
-            api_base_url=base_url,
+            api_base_url=base_url or None,
+            default_model=default_model or None,
             is_local=provider.is_local,
             is_enabled=True,
-            default_model=default_model,
         )
 
         try:
             await registry.configure_provider(config)
-            logger.info(
-                "Auto-configured provider: %s  model=%s  local=%s",
-                provider_id, default_model or "(default)", provider.is_local,
-            )
+            logger.info("Auto-configured provider: %s (key=%s)", provider_id, "yes" if api_key else "no")
         except Exception as e:
             logger.warning("Failed to configure %s: %s", provider_id, e)
