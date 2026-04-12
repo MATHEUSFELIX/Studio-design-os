@@ -1,6 +1,10 @@
 /**
  * modelStore — global store to track available healthy AI models
  * and the currently active model selected by the user.
+ *
+ * Priority for model list:
+ *  1. Live response from /api/providers/* (backend running)
+ *  2. VITE_* env vars in .env (offline / no backend)
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
@@ -27,6 +31,77 @@ interface ModelStore {
   setSelectedTextModel: (model: ModelOption | null) => void
 }
 
+// ─── Build fallback model list from VITE_* env vars ──────────────────────────
+// Called when the backend is unreachable so the UI still shows something useful.
+function buildEnvFallbacks(): { image: ModelOption[]; text: ModelOption[] } {
+  const image: ModelOption[] = []
+  const text: ModelOption[] = []
+
+  const provider = import.meta.env.VITE_LLM_PROVIDER || ''
+
+  // Ollama (local)
+  const ollamaModel = import.meta.env.VITE_OLLAMA_MODEL
+  const ollamaUrl   = import.meta.env.VITE_OLLAMA_BASE_URL
+  if (ollamaUrl || provider === 'ollama') {
+    text.push({
+      provider_id:  'ollama',
+      display_name: `Ollama — ${ollamaModel || 'local'}`,
+      is_local:     true,
+      type:         'text',
+      capabilities: ['text_generation', 'text_streaming'],
+    })
+  }
+
+  // Anthropic Claude (text)
+  if (import.meta.env.VITE_ANTHROPIC_API_KEY || provider === 'anthropic') {
+    const model = import.meta.env.VITE_ANTHROPIC_MODEL || 'claude-sonnet-4-5'
+    text.push({
+      provider_id:  'anthropic',
+      display_name: `Claude — ${model}`,
+      is_local:     false,
+      type:         'text',
+      capabilities: ['text_generation', 'text_streaming', 'vision'],
+    })
+  }
+
+  // Google Gemini (text)
+  if (import.meta.env.VITE_GEMINI_API_KEY || provider === 'gemini') {
+    const model = import.meta.env.VITE_GEMINI_MODEL || 'gemini-2.5-flash'
+    text.push({
+      provider_id:  'google_gemini',
+      display_name: `Gemini — ${model}`,
+      is_local:     false,
+      type:         'text',
+      capabilities: ['text_generation', 'text_streaming', 'vision'],
+    })
+  }
+
+  // OpenAI (image + text)
+  if (import.meta.env.VITE_OPENAI_API_KEY || provider === 'openai') {
+    const model = import.meta.env.VITE_OPENAI_MODEL || 'gpt-4o-mini'
+    const imageModel: ModelOption = {
+      provider_id:  'openai_dalle',
+      display_name: `DALL·E (OpenAI)`,
+      is_local:     false,
+      type:         'image',
+      capabilities: ['image_generation'],
+    }
+    const textModel: ModelOption = {
+      provider_id:  'openai_text',
+      display_name: `OpenAI — ${model}`,
+      is_local:     false,
+      type:         'text',
+      capabilities: ['text_generation', 'text_streaming', 'vision'],
+    }
+    image.push(imageModel)
+    text.push(textModel)
+  }
+
+  return { image, text }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const useModelStore = create<ModelStore>()(
   persist(
     (set, get) => ({
@@ -40,9 +115,14 @@ export const useModelStore = create<ModelStore>()(
       fetchModels: async () => {
         // Avoid refetching within 60 seconds
         const now = Date.now()
-        if (get().lastFetched && now - get().lastFetched! < 60_000 && get().imageModels.length > 0) return
+        if (
+          get().lastFetched &&
+          now - get().lastFetched! < 60_000 &&
+          (get().imageModels.length > 0 || get().textModels.length > 0)
+        ) return
 
         set({ loading: true })
+
         try {
           const [imgRes, txtRes] = await Promise.all([
             api.get('/api/providers/image'),
@@ -65,23 +145,56 @@ export const useModelStore = create<ModelStore>()(
             textModels,
             loading: false,
             lastFetched: now,
-            // Keep selection if model is still online, otherwise auto-select first available
-            selectedImageModel: imageModels.find(m => m.provider_id === currentImg?.provider_id) ?? imageModels[0] ?? null,
-            selectedTextModel: textModels.find(m => m.provider_id === currentTxt?.provider_id) ?? textModels[0] ?? null,
+            // Keep selection if the model is still online, else pick first available
+            selectedImageModel:
+              imageModels.find((m) => m.provider_id === currentImg?.provider_id) ??
+              imageModels[0] ??
+              null,
+            selectedTextModel:
+              textModels.find((m) => m.provider_id === currentTxt?.provider_id) ??
+              textModels[0] ??
+              null,
           })
         } catch {
-          set({ loading: false })
+          // Backend unavailable — populate from VITE_* env vars so the UI
+          // still shows the configured providers.
+          const fallback = buildEnvFallbacks()
+
+          // Determine which text model to pre-select based on VITE_LLM_PROVIDER
+          const preferred = import.meta.env.VITE_LLM_PROVIDER || ''
+          const currentTxt = get().selectedTextModel
+          const autoText =
+            fallback.text.find((m) => m.provider_id === currentTxt?.provider_id) ??
+            fallback.text.find((m) => m.provider_id === preferred) ??
+            fallback.text.find((m) => m.provider_id === 'ollama') ??
+            fallback.text[0] ??
+            null
+
+          const currentImg = get().selectedImageModel
+          const autoImage =
+            fallback.image.find((m) => m.provider_id === currentImg?.provider_id) ??
+            fallback.image[0] ??
+            null
+
+          set({
+            imageModels: fallback.image,
+            textModels:  fallback.text,
+            loading: false,
+            lastFetched: now,
+            selectedImageModel: autoImage,
+            selectedTextModel:  autoText,
+          })
         }
       },
 
       setSelectedImageModel: (model) => set({ selectedImageModel: model }),
-      setSelectedTextModel: (model) => set({ selectedTextModel: model }),
+      setSelectedTextModel:  (model) => set({ selectedTextModel: model }),
     }),
     {
       name: 'creative-os-model-selection',
       partialize: (state) => ({
         selectedImageModel: state.selectedImageModel,
-        selectedTextModel: state.selectedTextModel,
+        selectedTextModel:  state.selectedTextModel,
       }),
     }
   )

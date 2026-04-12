@@ -88,49 +88,98 @@ def _create_registry() -> ProviderRegistry:
 async def auto_configure_from_env(registry: ProviderRegistry | None = None) -> None:
     """Auto-configure providers from environment variables.
 
-    Looks for env vars like:
-      OPENAI_API_KEY, ANTHROPIC_API_KEY, STABILITY_API_KEY, etc.
+    Checks both bare names (OPENAI_API_KEY) **and** VITE_-prefixed fallbacks
+    (VITE_OPENAI_API_KEY) so a single .env file works for both the frontend
+    and the FastAPI backend.  Also picks up per-provider default model and
+    custom base-URL overrides from environment variables.
+
+    Priority order for each slot: bare name → VITE_ name (first non-empty wins).
     """
     import os
 
     if registry is None:
         registry = get_registry()
 
-    env_mappings = {
-        # provider_id -> (env_var_for_key, optional_env_var_for_base_url)
-        "openai_dalle": ("OPENAI_API_KEY", None),
-        "openai_text": ("OPENAI_API_KEY", None),
-        "stability": ("STABILITY_API_KEY", None),
-        "replicate": ("REPLICATE_API_TOKEN", None),
-        "fal_ai": ("FAL_KEY", None),
-        "huggingface_image": ("HF_API_TOKEN", None),
-        "together_image": ("TOGETHER_API_KEY", None),
-        "together_text": ("TOGETHER_API_KEY", None),
-        "google_imagen": ("GOOGLE_AI_API_KEY", None),
-        "google_gemini": ("GOOGLE_AI_API_KEY", None),
-        "anthropic": ("ANTHROPIC_API_KEY", None),
-        "mistral": ("MISTRAL_API_KEY", None),
-        "deepseek": ("DEEPSEEK_API_KEY", None),
-        "cohere": ("COHERE_API_KEY", None),
-        "xai_grok": ("XAI_API_KEY", None),
-        "groq": ("GROQ_API_KEY", None),
-        # Local providers (no key needed)
-        "ollama": (None, "OLLAMA_BASE_URL"),
-        "llamacpp": (None, "LLAMACPP_BASE_URL"),
-        "comfyui": (None, "COMFYUI_BASE_URL"),
-        "automatic1111": (None, "A1111_BASE_URL"),
-    }
+    def _getenv(*names: str) -> str:
+        """Return the first non-empty value from the given env-var names."""
+        for name in names:
+            if name and (v := os.getenv(name, "").strip()):
+                return v
+        return ""
 
-    for provider_id, (key_env, url_env) in env_mappings.items():
-        api_key = os.getenv(key_env, "") if key_env else ""
-        base_url = os.getenv(url_env, "") if url_env else ""
+    # Each entry: (provider_id, key_vars, url_vars, model_vars)
+    # key_vars   – checked in order; first non-empty wins for api_key
+    # url_vars   – checked in order; first non-empty wins for api_base_url
+    # model_vars – checked in order; first non-empty wins for default_model
+    mappings: list[tuple[str, list[str], list[str], list[str]]] = [
+        # ── Image providers ──────────────────────────────────────────────────
+        ("openai_dalle",
+         ["OPENAI_API_KEY", "VITE_OPENAI_API_KEY"],
+         ["VITE_OPENAI_BASE_URL"],
+         ["VITE_OPENAI_MODEL"]),
+        ("stability",
+         ["STABILITY_API_KEY"], [], []),
+        ("replicate",
+         ["REPLICATE_API_TOKEN"], [], []),
+        ("fal_ai",
+         ["FAL_KEY"], [], []),
+        ("huggingface_image",
+         ["HF_API_TOKEN"], [], []),
+        ("together_image",
+         ["TOGETHER_API_KEY"], [], []),
+        ("google_imagen",
+         ["GOOGLE_AI_API_KEY", "VITE_GEMINI_API_KEY"], [], []),
+        ("comfyui",
+         [], ["COMFYUI_BASE_URL"], []),
+        ("automatic1111",
+         [], ["A1111_BASE_URL"], []),
+        # ── Text providers ───────────────────────────────────────────────────
+        ("openai_text",
+         ["OPENAI_API_KEY", "VITE_OPENAI_API_KEY"],
+         ["VITE_OPENAI_BASE_URL"],
+         ["VITE_OPENAI_MODEL"]),
+        ("anthropic",
+         ["ANTHROPIC_API_KEY", "VITE_ANTHROPIC_API_KEY"],
+         [],
+         ["VITE_ANTHROPIC_MODEL"]),
+        ("google_gemini",
+         ["GOOGLE_AI_API_KEY", "VITE_GEMINI_API_KEY"],
+         [],
+         ["VITE_GEMINI_MODEL"]),
+        ("mistral",
+         ["MISTRAL_API_KEY"], [], []),
+        ("deepseek",
+         ["DEEPSEEK_API_KEY"], [], []),
+        ("cohere",
+         ["COHERE_API_KEY"], [], []),
+        ("xai_grok",
+         ["XAI_API_KEY"], [], []),
+        ("groq",
+         ["GROQ_API_KEY"], [], []),
+        ("together_text",
+         ["TOGETHER_API_KEY"], [], []),
+        # ── Local providers ──────────────────────────────────────────────────
+        ("ollama",
+         [],
+         ["OLLAMA_BASE_URL", "VITE_OLLAMA_BASE_URL"],
+         ["OLLAMA_MODEL", "VITE_OLLAMA_MODEL"]),
+        ("llamacpp",
+         [], ["LLAMACPP_BASE_URL"], []),
+    ]
 
-        # Skip cloud providers without keys
-        if key_env and not api_key:
+    for provider_id, key_vars, url_vars, model_vars in mappings:
+        api_key      = _getenv(*key_vars)  if key_vars  else ""
+        base_url     = _getenv(*url_vars)  if url_vars  else ""
+        default_model = _getenv(*model_vars) if model_vars else ""
+
+        # Skip cloud providers that have no API key configured
+        if key_vars and not api_key:
             continue
 
-        # For local providers, only configure if they have a custom URL or we try the default
-        provider = registry._image_providers.get(provider_id) or registry._text_providers.get(provider_id)
+        provider = (
+            registry._image_providers.get(provider_id)
+            or registry._text_providers.get(provider_id)
+        )
         if not provider:
             continue
 
@@ -141,10 +190,14 @@ async def auto_configure_from_env(registry: ProviderRegistry | None = None) -> N
             api_base_url=base_url,
             is_local=provider.is_local,
             is_enabled=True,
+            default_model=default_model,
         )
 
         try:
             await registry.configure_provider(config)
-            logger.info("Auto-configured provider: %s", provider_id)
+            logger.info(
+                "Auto-configured provider: %s  model=%s  local=%s",
+                provider_id, default_model or "(default)", provider.is_local,
+            )
         except Exception as e:
             logger.warning("Failed to configure %s: %s", provider_id, e)
