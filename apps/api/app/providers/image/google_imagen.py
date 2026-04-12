@@ -1,11 +1,21 @@
 """Google Imagen / Gemini image generation provider.
 
-Uses the Gemini generateContent endpoint with responseModalities=["image"]
-(gemini-2.0-flash-preview-image-generation or gemini-2.0-flash-exp).
-This works with a standard Google AI Studio API key.
+Supports two generation paths depending on which models the API key has access to:
 
-NOTE: The old `:predict` endpoint for imagen-3.0-generate-002 requires
-Vertex AI service-account credentials and returns 404 with API keys.
+  1. Imagen models (imagen-4.0-*, imagen-3.0-*):
+       POST /v1beta/models/{model}:predict?key=…
+       { "instances": [{"prompt": "…"}], "parameters": {"sampleCount": N} }
+       Response: predictions[].bytesBase64Encoded
+
+  2. Gemini native-image models (gemini-*-image*, gemini-*-image-preview):
+       POST /v1beta/models/{model}:generateContent?key=…
+       { "contents": […], "generationConfig": {"responseModalities": ["image","text"]} }
+       Response: candidates[].content.parts[].inlineData.data (base64)
+
+health_check() probes the /models list and returns True only when at
+least one supported image-generation model is actually available for
+this API key — so a plain AI Studio key without Imagen access won't
+accidentally be picked over a working DALL-E key.
 """
 
 import base64
@@ -19,25 +29,48 @@ from app.providers.base import (
     ProviderConfig,
 )
 
-# Models that support image generation via generateContent
+# Imagen models → use :predict endpoint
+_IMAGEN_MODELS = [
+    "imagen-4.0-generate-001",
+    "imagen-4.0-fast-generate-001",
+    "imagen-4.0-ultra-generate-001",
+    "imagen-3.0-generate-002",
+    "imagen-3.0-fast-generate-001",
+]
+
+# Gemini models that support image output → use generateContent
 _GEMINI_IMAGE_MODELS = [
+    "gemini-3.1-flash-image-preview",
+    "gemini-3-pro-image-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-2.5-flash-image",
     "gemini-2.0-flash-preview-image-generation",
     "gemini-2.0-flash-exp",
-    "gemini-2.0-flash",
 ]
+
+# All models checked for health
+_ALL_SUPPORTED = set(_IMAGEN_MODELS + _GEMINI_IMAGE_MODELS)
+
+# Substrings that indicate a model can generate images
+_IMAGE_MODEL_HINTS = ("imagen", "-image", "image-generation", "image-preview")
+
+
+def _looks_like_image_model(name: str) -> bool:
+    return any(h in name.lower() for h in _IMAGE_MODEL_HINTS)
 
 
 class GoogleImagenProvider(ImageProvider):
     provider_id = "google_imagen"
-    display_name = "Google Gemini (image gen)"
+    display_name = "Google Imagen / Gemini Image"
     is_local = False
     capabilities = [ModelCapability.IMAGE_GENERATION, ModelCapability.IMAGE_EDIT]
 
     def __init__(self):
         self._api_key: str = ""
         self._base_url: str = "https://generativelanguage.googleapis.com/v1beta"
-        self._default_model: str = "gemini-2.0-flash-preview-image-generation"
+        self._default_model: str = ""   # resolved at health-check time
         self._client: httpx.AsyncClient | None = None
+        self._available_models: set[str] = set()
 
     async def initialize(self, config: ProviderConfig) -> None:
         self._api_key = config.api_key
@@ -49,12 +82,13 @@ class GoogleImagenProvider(ImageProvider):
             base_url=self._base_url,
             timeout=120.0,
         )
+        # Reset so health_check re-probes on next call
+        self._available_models = set()
 
     async def health_check(self) -> bool:
         """
-        Returns True only if the API key is valid AND at least one image-generation
-        capable Gemini model is available for this account.
-        A standard Google AI Studio key may not have access to image-gen models.
+        Returns True only when the API key is valid AND at least one supported
+        image-generation model is accessible for this account.
         """
         if not self._api_key:
             return False
@@ -63,26 +97,31 @@ class GoogleImagenProvider(ImageProvider):
             resp = await client.get(f"/models?key={self._api_key}", timeout=10.0)
             if resp.status_code != 200:
                 return False
-            available = {
-                m.get("name", "").split("/")[-1]
-                for m in resp.json().get("models", [])
-            }
-            return bool(available & set(_GEMINI_IMAGE_MODELS))
+            all_names = {m.get("name", "").split("/")[-1] for m in resp.json().get("models", [])}
+            self._available_models = all_names
+            # Check if any supported model is in the account's model list
+            image_capable = {n for n in all_names if _looks_like_image_model(n)}
+            if not image_capable:
+                return False
+            # Pick a good default if not explicitly set
+            if not self._default_model:
+                for preferred in _IMAGEN_MODELS + _GEMINI_IMAGE_MODELS:
+                    if preferred in image_capable:
+                        self._default_model = preferred
+                        break
+                if not self._default_model:
+                    self._default_model = next(iter(image_capable))
+            return True
         except Exception:
             return False
 
     async def list_models(self) -> list[dict]:
+        if not self._available_models:
+            await self.health_check()
         return [
-            {
-                "id": "gemini-2.0-flash-preview-image-generation",
-                "name": "Gemini 2.0 Flash Image Gen",
-                "description": "Gemini image generation via generateContent (API key)",
-            },
-            {
-                "id": "gemini-2.0-flash-exp",
-                "name": "Gemini 2.0 Flash Exp",
-                "description": "Experimental Gemini with image output",
-            },
+            {"id": n, "name": n, "description": "Google image generation model"}
+            for n in sorted(self._available_models)
+            if _looks_like_image_model(n)
         ]
 
     def _get_client(self) -> httpx.AsyncClient:
@@ -90,11 +129,69 @@ class GoogleImagenProvider(ImageProvider):
             return self._client
         return httpx.AsyncClient(base_url=self._base_url, timeout=120.0)
 
+    # ── Generation ──────────────────────────────────────────────────────────
+
     async def generate_image(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         model = request.model or self._default_model
-        client = self._get_client()
+        if not model:
+            # Lazy health check to populate model list
+            if not await self.health_check():
+                return ImageGenerationResult(
+                    success=False, provider_id=self.provider_id, model="",
+                    error="No image-generation model available for this API key.",
+                )
+            model = self._default_model
 
-        # Build a text prompt (optionally include style hints)
+        # Route to correct endpoint
+        if any(model.startswith(m.split("-00")[0].split("-00")[0]) for m in _IMAGEN_MODELS) or "imagen" in model.lower():
+            return await self._generate_imagen(model, request)
+        else:
+            return await self._generate_gemini(model, request)
+
+    async def _generate_imagen(self, model: str, request: ImageGenerationRequest) -> ImageGenerationResult:
+        """Use :predict endpoint for Imagen models."""
+        client = self._get_client()
+        payload: dict = {
+            "instances": [{"prompt": request.prompt}],
+            "parameters": {
+                "sampleCount": request.num_images,
+                "aspectRatio": self._get_aspect_ratio(request.width, request.height),
+            },
+        }
+        if request.negative_prompt:
+            payload["parameters"]["negativePrompt"] = request.negative_prompt
+        if request.seed is not None:
+            payload["parameters"]["seed"] = request.seed
+
+        try:
+            resp = await client.post(
+                f"/models/{model}:predict?key={self._api_key}",
+                json=payload,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            image_data = [
+                base64.b64decode(pred["bytesBase64Encoded"])
+                for pred in data.get("predictions", [])
+                if "bytesBase64Encoded" in pred
+            ]
+            if not image_data:
+                return ImageGenerationResult(
+                    success=False, provider_id=self.provider_id, model=model,
+                    error=f"No image in Imagen response. Raw: {str(data)[:200]}",
+                )
+            return ImageGenerationResult(
+                success=True, provider_id=self.provider_id, model=model,
+                image_data=image_data,
+            )
+        except Exception as e:
+            return ImageGenerationResult(
+                success=False, provider_id=self.provider_id, model=model, error=str(e),
+            )
+
+    async def _generate_gemini(self, model: str, request: ImageGenerationRequest) -> ImageGenerationResult:
+        """Use generateContent with responseModalities for Gemini image models."""
+        client = self._get_client()
         text = request.prompt
         if request.negative_prompt:
             text += f"\n\nAvoid: {request.negative_prompt}"
@@ -105,63 +202,41 @@ class GoogleImagenProvider(ImageProvider):
                 "responseModalities": ["image", "text"],
             },
         }
-
-        tried = [model]
-        models_to_try = [model] + [m for m in _GEMINI_IMAGE_MODELS if m != model]
-
-        for attempt_model in models_to_try:
-            try:
-                resp = await client.post(
-                    f"/models/{attempt_model}:generateContent?key={self._api_key}",
-                    json=payload,
-                )
-                if resp.status_code == 404 and attempt_model != models_to_try[-1]:
-                    # Model not found — try next
-                    tried.append(attempt_model)
-                    continue
-
-                resp.raise_for_status()
-                data = resp.json()
-
-                image_data: list[bytes] = []
-                for candidate in data.get("candidates", []):
-                    for part in candidate.get("content", {}).get("parts", []):
-                        if "inlineData" in part:
-                            image_data.append(
-                                base64.b64decode(part["inlineData"]["data"])
-                            )
-
-                if not image_data:
-                    # Some models return text only on first call — treat as error
-                    return ImageGenerationResult(
-                        success=False,
-                        provider_id=self.provider_id,
-                        model=attempt_model,
-                        error=f"No image in response from {attempt_model}. "
-                              "Check that image generation is enabled for this model.",
-                    )
-
+        try:
+            resp = await client.post(
+                f"/models/{model}:generateContent?key={self._api_key}",
+                json=payload,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            image_data: list[bytes] = []
+            for candidate in data.get("candidates", []):
+                for part in candidate.get("content", {}).get("parts", []):
+                    if "inlineData" in part:
+                        image_data.append(base64.b64decode(part["inlineData"]["data"]))
+            if not image_data:
                 return ImageGenerationResult(
-                    success=True,
-                    provider_id=self.provider_id,
-                    model=attempt_model,
-                    image_data=image_data,
+                    success=False, provider_id=self.provider_id, model=model,
+                    error=f"No image in Gemini response. Raw: {str(data)[:200]}",
                 )
-            except Exception as e:
-                err = str(e)
-                if "404" in err and attempt_model != models_to_try[-1]:
-                    tried.append(attempt_model)
-                    continue
-                return ImageGenerationResult(
-                    success=False,
-                    provider_id=self.provider_id,
-                    model=attempt_model,
-                    error=err,
-                )
+            return ImageGenerationResult(
+                success=True, provider_id=self.provider_id, model=model,
+                image_data=image_data,
+            )
+        except Exception as e:
+            return ImageGenerationResult(
+                success=False, provider_id=self.provider_id, model=model, error=str(e),
+            )
 
-        return ImageGenerationResult(
-            success=False,
-            provider_id=self.provider_id,
-            model=model,
-            error=f"None of the Gemini image models responded successfully: {tried}",
-        )
+    @staticmethod
+    def _get_aspect_ratio(width: int, height: int) -> str:
+        ratio = width / height if height else 1
+        if ratio > 1.6:
+            return "16:9"
+        elif ratio > 1.2:
+            return "4:3"
+        elif ratio < 0.625:
+            return "9:16"
+        elif ratio < 0.83:
+            return "3:4"
+        return "1:1"
