@@ -62,3 +62,7 @@ app.include_router(collections.router, prefix="/api/v1/collections", tags=["Coll
 app.include_router(jobs.router, prefix="/api/v1/jobs", tags=["Jobs"])
 app.include_router(admin.router, prefix="/api/v1/admin", tags=["Admin"])
 app.include_router(providers.router, tags=["Providers"])
+
+# Static Files
+from fastapi.staticfiles import StaticFiles
+app.mount("/uploads", StaticFiles(directory=settings.storage_local_path), name="uploads")

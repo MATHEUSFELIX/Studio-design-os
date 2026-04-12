@@ -1,0 +1,278 @@
+{
+  "photo_style_selector": {
+    "version": "1.0",
+    "default_behavior": {
+      "selection_mode": "model_auto",
+      "preselected_items": [],
+      "allow_user_override": true,
+      "allow_multi_select": true,
+      "allow_select_all": true,
+      "description": "Por padrão nenhuma pose/estilo fica pré-selecionado. O modelo escolhe automaticamente as opções mais adequadas com base no prompt do usuário. O usuário também pode selecionar manualmente uma, várias ou todas."
+    },
+    "modes": {
+      "person_wearing_clothes": {
+        "label": "Pessoa vestindo a roupa",
+        "default_trigger_keywords": [
+          "pessoa vestida",
+          "modelo usando roupa",
+          "look no corpo",
+          "caimento no corpo",
+          "avaliar roupa no corpo",
+          "outfit",
+          "styling",
+          "modelo vestindo"
+        ],
+        "items": [
+          {
+            "id": "front_full_body",
+            "label": "Frente corpo inteiro",
+            "category": "technical",
+            "description": "Foto reta de frente, corpo inteiro, para avaliar caimento, comprimento e proporção."
+          },
+          {
+            "id": "back_full_body",
+            "label": "Costas corpo inteiro",
+            "category": "technical",
+            "description": "Foto de costas para analisar volume, recortes, comprimento e construção traseira."
+          },
+          {
+            "id": "side_profile",
+            "label": "Perfil lateral",
+            "category": "technical",
+            "description": "Foto de perfil para ver silhueta, profundidade e estrutura da peça."
+          },
+          {
+            "id": "detail_closeups",
+            "label": "Close de detalhes",
+            "category": "detail",
+            "description": "Close em gola, manga, cintura, bolso, barra, botões, textura e costura."
+          },
+          {
+            "id": "movement_shot",
+            "label": "Foto em movimento",
+            "category": "behavior",
+            "description": "Pessoa andando, girando ou se movendo para mostrar reação do tecido."
+          },
+          {
+            "id": "natural_editorial_pose",
+            "label": "Pose natural editorial",
+            "category": "editorial",
+            "description": "Pose elegante e natural para mostrar presença e atitude da roupa."
+          },
+          {
+            "id": "full_styling_look",
+            "label": "Look com styling completo",
+            "category": "styling",
+            "description": "Foto com acessórios, sapato, bolsa e cabelo para mostrar intenção estética final."
+          },
+          {
+            "id": "minimal_styling_look",
+            "label": "Look com styling limpo",
+            "category": "styling",
+            "description": "Versão mais limpa, com menos interferência visual, focada na roupa."
+          },
+          {
+            "id": "natural_light",
+            "label": "Luz natural",
+            "category": "lighting",
+            "description": "Foto feita com luz natural para mostrar cor real, textura e transparência."
+          },
+          {
+            "id": "standing_and_sitting",
+            "label": "Em pé e sentada",
+            "category": "behavior",
+            "description": "Mostra como a peça se comporta em diferentes posições."
+          },
+          {
+            "id": "candid_spontaneous",
+            "label": "Foto espontânea",
+            "category": "lifestyle",
+            "description": "Imagem menos montada para mostrar a roupa em uso real."
+          },
+          {
+            "id": "short_video_turnaround",
+            "label": "Vídeo curto / sequência",
+            "category": "motion",
+            "description": "Vídeo curto andando, virando e mexendo os braços para avaliar o look dinamicamente."
+          }
+        ],
+        "recommended_presets": {
+          "technical_review": [
+            "front_full_body",
+            "back_full_body",
+            "side_profile",
+            "detail_closeups",
+            "natural_light",
+            "standing_and_sitting"
+          ],
+          "editorial_review": [
+            "natural_editorial_pose",
+            "full_styling_look",
+            "movement_shot",
+            "candid_spontaneous",
+            "natural_light"
+          ],
+          "complete_review": [
+            "front_full_body",
+            "back_full_body",
+            "side_profile",
+            "detail_closeups",
+            "movement_shot",
+            "natural_editorial_pose",
+            "full_styling_look",
+            "minimal_styling_look",
+            "natural_light",
+            "standing_and_sitting",
+            "candid_spontaneous",
+            "short_video_turnaround"
+          ]
+        }
+      },
+      "product_only": {
+        "label": "Somente produto",
+        "default_trigger_keywords": [
+          "foto do produto",
+          "só a peça",
+          "produto isolado",
+          "roupa sem modelo",
+          "flat lay",
+          "cabide",
+          "foto técnica do produto",
+          "still de produto"
+        ],
+        "items": [
+          {
+            "id": "clean_front",
+            "label": "Frente clean",
+            "category": "technical",
+            "description": "Foto frontal com fundo neutro para leitura geral da peça."
+          },
+          {
+            "id": "clean_back",
+            "label": "Costas clean",
+            "category": "technical",
+            "description": "Foto traseira para mostrar construção, recortes e fechamento."
+          },
+          {
+            "id": "three_quarter_or_side",
+            "label": "Lateral ou 3/4",
+            "category": "technical",
+            "description": "Ângulo lateral ou 3/4 para mostrar volume e estrutura."
+          },
+          {
+            "id": "detail_closeups_product",
+            "label": "Close de detalhes",
+            "category": "detail",
+            "description": "Close em costura, bolso, zíper, botão, barra, gola, punho e acabamento."
+          },
+          {
+            "id": "fabric_texture_closeup",
+            "label": "Close do tecido",
+            "category": "detail",
+            "description": "Imagem aproximada para mostrar trama, textura, brilho e opacidade."
+          },
+          {
+            "id": "hanger_view",
+            "label": "Peça no cabide",
+            "category": "display",
+            "description": "Foto da peça pendurada para mostrar formato geral."
+          },
+          {
+            "id": "flat_lay",
+            "label": "Flat lay",
+            "category": "display",
+            "description": "Peça deitada e alinhada para visualizar design e proporção."
+          },
+          {
+            "id": "mannequin_or_form",
+            "label": "Manequim ou busto",
+            "category": "display",
+            "description": "Ajuda a peça a ganhar volume sem usar modelo."
+          },
+          {
+            "id": "editorial_isolated_product",
+            "label": "Produto editorial isolado",
+            "category": "editorial",
+            "description": "Imagem mais aspiracional, focada em linguagem visual e desejo."
+          },
+          {
+            "id": "inside_finish_view",
+            "label": "Parte interna / acabamento",
+            "category": "construction",
+            "description": "Mostra forro, estrutura interna e qualidade do acabamento."
+          }
+        ],
+        "recommended_presets": {
+          "technical_review": [
+            "clean_front",
+            "clean_back",
+            "three_quarter_or_side",
+            "detail_closeups_product",
+            "fabric_texture_closeup",
+            "inside_finish_view"
+          ],
+          "catalog_review": [
+            "clean_front",
+            "clean_back",
+            "three_quarter_or_side",
+            "detail_closeups_product",
+            "flat_lay",
+            "hanger_view"
+          ],
+          "complete_review": [
+            "clean_front",
+            "clean_back",
+            "three_quarter_or_side",
+            "detail_closeups_product",
+            "fabric_texture_closeup",
+            "hanger_view",
+            "flat_lay",
+            "mannequin_or_form",
+            "editorial_isolated_product",
+            "inside_finish_view"
+          ]
+        }
+      }
+    },
+    "routing_logic": {
+      "default_mode": "auto_detect",
+      "rules": [
+        {
+          "if_prompt_contains_any": [
+            "pessoa",
+            "modelo",
+            "vestindo",
+            "look no corpo",
+            "caimento no corpo",
+            "outfit"
+          ],
+          "use_mode": "person_wearing_clothes"
+        },
+        {
+          "if_prompt_contains_any": [
+            "produto",
+            "peça",
+            "roupa sozinha",
+            "sem modelo",
+            "flat lay",
+            "cabide"
+          ],
+          "use_mode": "product_only"
+        }
+      ],
+      "fallback": {
+        "use_mode": "person_wearing_clothes",
+        "selection_mode": "model_auto",
+        "preselected_items": []
+      }
+    },
+    "ui_config": {
+      "show_mode_selector": true,
+      "show_item_checkboxes": true,
+      "show_select_all_button": true,
+      "show_clear_selection_button": true,
+      "show_recommended_presets": true,
+      "empty_selection_means": "model_auto_select_best_match"
+    }
+  }
+}

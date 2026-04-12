@@ -149,3 +149,86 @@ async def check_provider_health(
         return {"provider_id": provider_id, "is_healthy": False, "error": str(e)}
 
     return {"provider_id": provider_id, "is_healthy": is_healthy}
+
+
+class TestRequest(BaseModel):
+    prompt: str = "A vibrant red dress on a fashion model, studio lighting, high quality photograph"
+
+
+@router.post("/{provider_id}/test")
+async def test_provider_generation(
+    provider_id: str,
+    body: TestRequest,
+    user: CurrentUser = Depends(get_current_user),
+):
+    """
+    Run a real live generation test against a provider.
+    - Image providers: calls generate_image() with a simple fashion prompt.
+    - Text providers: calls generate_text() asking for a confirmation message.
+    Returns the actual output so the UI can display it as proof of connectivity.
+    """
+    from app.providers.base import ImageGenerationRequest, TextGenerationRequest
+
+    registry = get_registry()
+    image_provider = registry.get_image_provider(provider_id)
+    text_provider = registry.get_text_provider(provider_id)
+
+    if not image_provider and not text_provider:
+        raise HTTPException(status_code=404, detail=f"Provider '{provider_id}' not found")
+
+    if image_provider:
+        try:
+            result = await image_provider.generate_image(
+                ImageGenerationRequest(
+                    prompt=body.prompt,
+                    width=512,
+                    height=512,
+                    num_images=1,
+                    num_steps=10,
+                )
+            )
+            if result.success and result.image_urls:
+                return {
+                    "provider_id": provider_id,
+                    "type": "image",
+                    "success": True,
+                    "output_url": result.image_urls[0],
+                    "model": result.model,
+                }
+            elif result.success and result.image_data:
+                import base64
+                b64 = base64.b64encode(result.image_data[0]).decode()
+                return {
+                    "provider_id": provider_id,
+                    "type": "image",
+                    "success": True,
+                    "output_b64": f"data:image/png;base64,{b64}",
+                    "model": result.model,
+                }
+            else:
+                return {"provider_id": provider_id, "type": "image", "success": False, "error": result.error}
+        except Exception as e:
+            return {"provider_id": provider_id, "type": "image", "success": False, "error": str(e)}
+
+    if text_provider:
+        try:
+            result = await text_provider.generate_text(
+                TextGenerationRequest(
+                    prompt="",
+                    messages=[{"role": "user", "content": "Reply with exactly: 'Connection successful! I am [your model name].'"}],
+                    max_tokens=60,
+                    temperature=0.0,
+                )
+            )
+            if result.success:
+                return {
+                    "provider_id": provider_id,
+                    "type": "text",
+                    "success": True,
+                    "output_text": result.text,
+                    "model": result.model,
+                }
+            else:
+                return {"provider_id": provider_id, "type": "text", "success": False, "error": result.error}
+        except Exception as e:
+            return {"provider_id": provider_id, "type": "text", "success": False, "error": str(e)}

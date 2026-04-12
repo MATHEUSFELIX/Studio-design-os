@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Trash2 } from 'lucide-react'
 import api from '@/services/api'
 import type { Design } from '@/types/design'
 
@@ -20,6 +21,20 @@ export default function CollectionBoard() {
       setTotal(res.data.data?.total || 0)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleDelete = async (e: React.MouseEvent, designId: string) => {
+    e.preventDefault(); // Prevent navigating to the design detail page
+    e.stopPropagation();
+    if (!window.confirm('Tem certeza que deseja excluir este design?')) return;
+    
+    try {
+      await api.delete(`/api/v1/designs/${designId}`)
+      setDesigns(prev => prev.filter(d => d.design_id !== designId))
+      setTotal(prev => prev - 1)
+    } catch (err) {
+      alert('Erro ao excluir o design.')
     }
   }
 
@@ -94,10 +109,20 @@ export default function CollectionBoard() {
                     <span className="w-4 h-4 rounded-full border" style={{ backgroundColor: d.attributes.cor_hex }} />
                   )}
                 </div>
-                <p className="text-sm mt-1 text-gray-700 font-medium">
-                  {d.attributes?.categoria || '—'} / {d.attributes?.silhueta || '—'}
-                </p>
-                <p className="text-xs text-gray-400 mt-0.5">{d.attributes?.tecido_primario || ''}</p>
+                <div className="flex items-end justify-between mt-1">
+                  <div>
+                    <p className="text-sm text-gray-700 font-medium">
+                      {d.attributes?.categoria || '—'} / {d.attributes?.silhueta || '—'}
+                    </p>
+                    <p className="text-xs text-gray-400 mt-0.5">{d.attributes?.tecido_primario || ''}</p>
+                  </div>
+                  <button 
+                    onClick={(e) => handleDelete(e, d.design_id)}
+                    className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                  >
+                    <Trash2 size={16} />
+                  </button>
+                </div>
               </div>
             </Link>
           ))}

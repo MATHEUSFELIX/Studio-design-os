@@ -5,7 +5,7 @@ import type { Design } from '@/types/design'
 
 export default function Dashboard() {
   const [designs, setDesigns] = useState<Design[]>([])
-  const [stats, setStats] = useState<Record<string, number>>({})
+  const [stats, setStats] = useState<Record<string, any>>({})
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {

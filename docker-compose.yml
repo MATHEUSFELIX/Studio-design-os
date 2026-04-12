@@ -97,14 +97,14 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
-    command: celery -A app.tasks worker --loglevel=info --concurrency=4
+    command: celery -A app.tasks.worker:celery_app worker --loglevel=info --concurrency=4
 
   web:
     build:
       context: ./apps/web
       dockerfile: Dockerfile
     ports:
-      - "5173:5173"
+      - "3000:3000"
     volumes:
       - ./apps/web:/app
       - /app/node_modules
