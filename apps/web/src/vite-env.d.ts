@@ -5,21 +5,23 @@ interface ImportMetaEnv {
   readonly VITE_LLM_PROVIDER: string
 
   // ── OpenAI ───────────────────────────────────────────────────────────────
-  readonly VITE_OPENAI_API_KEY: string
+  /** Set to 1/true when backend has OPENAI configured (never put API keys in VITE_*). */
+  readonly VITE_OPENAI_ENABLED: string
   readonly VITE_OPENAI_BASE_URL: string
   readonly VITE_OPENAI_MODEL: string
 
   // ── Google Gemini ─────────────────────────────────────────────────────────
-  readonly VITE_GEMINI_API_KEY: string
+  readonly VITE_GEMINI_ENABLED: string
   readonly VITE_GEMINI_MODEL: string
 
   // ── Anthropic Claude ──────────────────────────────────────────────────────
-  readonly VITE_ANTHROPIC_API_KEY: string
+  readonly VITE_ANTHROPIC_ENABLED: string
   readonly VITE_ANTHROPIC_MODEL: string
   readonly VITE_ANTHROPIC_USE_PROXY: string
 
   // ── Ollama (local daemon or cloud via api.ollama.com) ────────────────────
-  readonly VITE_OLLAMA_API_KEY: string   // present → cloud mode (Bearer auth)
+  /** Set to 1/true for Ollama Cloud (backend uses OLLAMA_API_KEY; never in VITE_*). */
+  readonly VITE_OLLAMA_CLOUD: string
   readonly VITE_OLLAMA_BASE_URL: string
   readonly VITE_OLLAMA_MODEL: string
 

@@ -53,7 +53,7 @@ export default defineConfig(({ mode }) => {
         // ── Ollama (local or cloud) ───────────────────────────────────────
         // Target is driven by VITE_OLLAMA_BASE_URL in .env:
         //   local  → http://127.0.0.1:11434   (default)
-        //   cloud  → https://api.ollama.com   (when VITE_OLLAMA_API_KEY is set)
+        //   cloud  → https://api.ollama.com   (when VITE_OLLAMA_CLOUD / backend key)
         '/__proxy/ollama': {
           target: ollamaTarget,
           changeOrigin: true,

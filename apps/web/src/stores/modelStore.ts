@@ -33,18 +33,32 @@ interface ModelStore {
 
 // ─── Build fallback model list from VITE_* env vars ──────────────────────────
 // Called when the backend is unreachable so the UI still shows something useful.
+// Use non-secret `VITE_*_ENABLED` flags — never reference API keys in client code
+// (Vite inlines `import.meta.env.VITE_*` and would embed secrets in the bundle).
+function envFlag(v: string | undefined): boolean {
+  if (v === undefined || v === '') return false
+  const s = v.toLowerCase()
+  return s === '1' || s === 'true' || s === 'yes'
+}
+
+/** Map VITE_LLM_PROVIDER values to internal `provider_id` used in ModelOption. */
+function preferredToProviderId(preferred: string): string {
+  if (preferred === 'gemini') return 'google_gemini'
+  if (preferred === 'openai') return 'openai_text'
+  return preferred
+}
+
 function buildEnvFallbacks(): { image: ModelOption[]; text: ModelOption[] } {
   const image: ModelOption[] = []
   const text: ModelOption[] = []
 
   const provider = import.meta.env.VITE_LLM_PROVIDER || ''
 
-  // Ollama — local daemon OR cloud (api.ollama.com) depending on key presence
+  // Ollama — local daemon OR cloud (api.ollama.com) when VITE_OLLAMA_CLOUD is set
   const ollamaModel  = import.meta.env.VITE_OLLAMA_MODEL
   const ollamaUrl    = import.meta.env.VITE_OLLAMA_BASE_URL
-  const ollamaApiKey = import.meta.env.VITE_OLLAMA_API_KEY
-  const ollamaIsCloud = Boolean(ollamaApiKey)
-  if (ollamaUrl || ollamaApiKey || provider === 'ollama') {
+  const ollamaIsCloud = envFlag(import.meta.env.VITE_OLLAMA_CLOUD)
+  if (ollamaUrl || ollamaIsCloud || provider === 'ollama') {
     text.push({
       provider_id:  'ollama',
       display_name: ollamaIsCloud
@@ -57,7 +71,7 @@ function buildEnvFallbacks(): { image: ModelOption[]; text: ModelOption[] } {
   }
 
   // Anthropic Claude (text)
-  if (import.meta.env.VITE_ANTHROPIC_API_KEY || provider === 'anthropic') {
+  if (envFlag(import.meta.env.VITE_ANTHROPIC_ENABLED) || provider === 'anthropic') {
     const model = import.meta.env.VITE_ANTHROPIC_MODEL || 'claude-sonnet-4-5'
     text.push({
       provider_id:  'anthropic',
@@ -69,7 +83,7 @@ function buildEnvFallbacks(): { image: ModelOption[]; text: ModelOption[] } {
   }
 
   // Google Gemini (text)
-  if (import.meta.env.VITE_GEMINI_API_KEY || provider === 'gemini') {
+  if (envFlag(import.meta.env.VITE_GEMINI_ENABLED) || provider === 'gemini') {
     const model = import.meta.env.VITE_GEMINI_MODEL || 'gemini-2.5-flash'
     text.push({
       provider_id:  'google_gemini',
@@ -81,7 +95,7 @@ function buildEnvFallbacks(): { image: ModelOption[]; text: ModelOption[] } {
   }
 
   // OpenAI (image + text)
-  if (import.meta.env.VITE_OPENAI_API_KEY || provider === 'openai') {
+  if (envFlag(import.meta.env.VITE_OPENAI_ENABLED) || provider === 'openai') {
     const model = import.meta.env.VITE_OPENAI_MODEL || 'gpt-4o-mini'
     const imageModel: ModelOption = {
       provider_id:  'openai_dalle',
@@ -166,10 +180,11 @@ export const useModelStore = create<ModelStore>()(
 
           // Determine which text model to pre-select based on VITE_LLM_PROVIDER
           const preferred = import.meta.env.VITE_LLM_PROVIDER || ''
+          const preferredId = preferredToProviderId(preferred)
           const currentTxt = get().selectedTextModel
           const autoText =
             fallback.text.find((m) => m.provider_id === currentTxt?.provider_id) ??
-            fallback.text.find((m) => m.provider_id === preferred) ??
+            fallback.text.find((m) => m.provider_id === preferredId) ??
             fallback.text.find((m) => m.provider_id === 'ollama') ??
             fallback.text[0] ??
             null

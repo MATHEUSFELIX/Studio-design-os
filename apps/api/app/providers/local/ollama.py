@@ -164,6 +164,12 @@ class OllamaProvider(TextProvider):
         }
         if request.temperature is not None:
             payload["temperature"] = request.temperature
+        if request.max_tokens:
+            payload["max_tokens"] = request.max_tokens
+        if request.top_p is not None:
+            payload["top_p"] = request.top_p
+        if request.stop_sequences:
+            payload["stop"] = request.stop_sequences
 
         async with client.stream("POST", "/v1/chat/completions", json=payload) as resp:
             async for line in resp.aiter_lines():
