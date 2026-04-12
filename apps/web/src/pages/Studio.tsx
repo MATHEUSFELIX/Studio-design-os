@@ -93,131 +93,116 @@ export default function Studio() {
   }
 
   const handleRender = async () => {
-    if (!designId && !prompt.trim()) return
+    if (!prompt.trim()) return
     setRendering(true)
     setProgress(0)
     setStep('Iniciando geração...')
-    
-    // Evaluate if we should generate multiple independent renders or a single one
+    setVariations([])
+
     const promptsToRun = styleSettings?.individualPrompts && styleSettings.individualPrompts.length > 0
       ? styleSettings.individualPrompts.map(p => `${prompt.trim()}, ${p}`)
       : [styleSettings?.suggestedPromptAdditions ? `${prompt.trim()}, ${styleSettings.suggestedPromptAdditions}` : prompt.trim()]
 
-    try {
-      if (!designId) throw new Error("Mocking text-to-image without backend")
-      
-      // Dispatch 1 job per prompt configuration
-      let completionsCount = 0;
-      
-      promptsToRun.forEach(async (singlePrompt, idx) => {
+    // ── Helper: poll a job and resolve with its result ─────────────────────
+    const pollJobAsync = (jobId: string): Promise<Record<string, string>> =>
+      new Promise((resolve, reject) => {
+        const poll = setInterval(async () => {
+          try {
+            const jobRes = await api.get(`/api/v1/jobs/${jobId}`)
+            const job: JobStatus = jobRes.data.data
+            setProgress(job.progress_percent || 0)
+            setStep(job.current_step || '')
+            if (job.status === 'completed') {
+              clearInterval(poll)
+              resolve((job.result as Record<string, string>) || {})
+            } else if (job.status === 'failed') {
+              clearInterval(poll)
+              reject(new Error((job as any).error || 'Job falhou'))
+            }
+          } catch (e) {
+            clearInterval(poll)
+            reject(e)
+          }
+        }, 1000)
+      })
+
+    // ── Helper: fire-and-forget poll for render variations ─────────────────
+    const pollRenderJob = (jobId: string, idx: number, total: number, onDone: (url: string) => void) => {
+      const poll = setInterval(async () => {
         try {
-        const res = await api.post(`/api/v1/designs/${designId}/render`, {
+          const jobRes = await api.get(`/api/v1/jobs/${jobId}`)
+          const job: JobStatus = jobRes.data.data
+          if (idx === 0) { setProgress(job.progress_percent || 0); setStep(job.current_step || '') }
+          if (job.status === 'completed') {
+            clearInterval(poll)
+            const result = job.result as { render_url?: string; image_url?: string }
+            const url = result?.render_url || result?.image_url || ''
+            if (url) onDone(url)
+            if (idx === total - 1) { setProgress(100); setStep(''); setRendering(false) }
+          } else if (job.status === 'failed') {
+            clearInterval(poll)
+            setStep(`Geração falhou: ${(job as any).error || 'erro desconhecido'}`)
+            if (idx === total - 1) setRendering(false)
+          }
+        } catch {
+          clearInterval(poll)
+          if (idx === total - 1) setRendering(false)
+        }
+      }, 1000)
+    }
+
+    try {
+      let activeDesignId = designId
+
+      // ── Step 1: No sketch? Generate one from the prompt ───────────────────
+      if (!activeDesignId) {
+        setStep('Gerando sketch com IA...')
+        setProgress(5)
+        const sketchRes = await api.post('/api/v1/designs/generate-sketch', {
+          prompt: promptsToRun[0],
+          ...(selectedModel ? { provider_id: selectedModel.provider_id } : {}),
+        })
+        const sketchJobId = sketchRes.data.data.job_id
+        const sketchResult = await pollJobAsync(sketchJobId)
+
+        activeDesignId = sketchResult.design_id || null
+        if (activeDesignId) {
+          setDesignId(activeDesignId)
+          if (sketchResult.sketch_url) {
+            setPreview(`/uploads/${sketchResult.sketch_url}`)
+          }
+        }
+      }
+
+      if (!activeDesignId) {
+        setStep('Erro: não foi possível criar o design.')
+        setRendering(false)
+        return
+      }
+
+      // ── Step 2: Render the design ──────────────────────────────────────────
+      setStep('Renderizando design...')
+      setProgress(10)
+
+      for (let idx = 0; idx < promptsToRun.length; idx++) {
+        const singlePrompt = promptsToRun[idx]
+        try {
+          const res = await api.post(`/api/v1/designs/${activeDesignId}/render`, {
             prompt: singlePrompt,
             ...(selectedModel ? { provider_id: selectedModel.provider_id } : {}),
           })
           const jobId = res.data.data.job_id
-          
-          const poll = setInterval(async () => {
-            try {
-              const jobRes = await api.get(`/api/v1/jobs/${jobId}`)
-              const job: JobStatus = jobRes.data.data
-              
-              if (idx === 0) {
-                // Main render tracking applies to the very first image
-                setProgress(job.progress_percent || 0)
-                setStep(job.current_step || '')
-              }
-              
-              if (job.status === 'completed') {
-                clearInterval(poll)
-                completionsCount++
-                if (completionsCount === promptsToRun.length) setRendering(false)
-                
-                const result = job.result as { render_url?: string }
-                if (result?.render_url) {
-                  if (idx === 0) setRenderUrl(result.render_url)
-                  else {
-                    setVariations(prev => [...prev, {
-                      id: `var-${Date.now()}-${idx}`,
-                      url: result.render_url!,
-                      type: 'style',
-                      name: `Config ${idx + 1}`
-                    }])
-                  }
-                }
-              } else if (job.status === 'failed') {
-                clearInterval(poll)
-                completionsCount++
-                if (completionsCount === promptsToRun.length) setRendering(false)
-              }
-            } catch {
-              clearInterval(poll)
-            }
-          }, 1000)
+          pollRenderJob(jobId, idx, promptsToRun.length, (url) => {
+            if (idx === 0) setRenderUrl(url)
+            else setVariations(prev => [...prev, { id: `var-${Date.now()}-${idx}`, url, type: 'style', name: `Config ${idx + 1}` }])
+          })
         } catch {
-           completionsCount++
+          if (idx === promptsToRun.length - 1) setRendering(false)
         }
-      })
-    } catch {
-      // Mock Flow: use Pollinations (prompt-aware) with loremflickr as last-resort fallback
-      let completionsCount = 0;
-      setVariations([])
-
-      // Build a Pollinations URL that actually understands the prompt text
-      const buildPollinationsUrl = (singlePrompt: string, seed: number) =>
-        `https://image.pollinations.ai/prompt/${encodeURIComponent(singlePrompt)}?width=1024&height=1024&nologo=true&seed=${seed}`
-
-      // Fallback: totally blind to prompts, only used if Pollinations is unreachable
-      const buildFallbackUrl = (idx: number) =>
-        `https://loremflickr.com/1024/1024/fashion,design?lock=${Math.floor(Math.random() * 9000) + 1000 + idx}`
-
-      const allUrls = promptsToRun.map((singlePrompt, idx) =>
-        buildPollinationsUrl(singlePrompt, Math.floor(Math.random() * 9999) + idx)
-      )
-
-      setTimeout(() => { setProgress(15); setStep('Sending prompt to AI model...') }, 300)
-      setTimeout(() => { setProgress(35); setStep('Generating base composition from prompt...') }, 2000)
-      setTimeout(() => { setProgress(65); setStep('Refining textures and details...') }, 5000)
-      setTimeout(() => { setProgress(88); setStep('Running upscale and color grading...') }, 8000)
-
-      // Helper: load an image with a timeout, falling back to loremflickr if Pollinations is slow/down
-      const loadWithFallback = (url: string, fallbackUrl: string): Promise<string> =>
-        new Promise(resolve => {
-          const img = new Image()
-          const timer = setTimeout(() => {
-            img.onload = img.onerror = null
-            resolve(fallbackUrl)
-          }, 18000) // 18s timeout — if Pollinations exceeds this, use loremflickr fallback
-          img.onload = () => { clearTimeout(timer); resolve(url) }
-          img.onerror = () => { clearTimeout(timer); resolve(fallbackUrl) }
-          img.src = url
-        })
-
-      // Load image 0 — goes to Main Canvas
-      loadWithFallback(allUrls[0], buildFallbackUrl(0)).then(resolvedUrl => {
-        setRenderUrl(preview || resolvedUrl)
-        completionsCount++
-        if (allUrls.length === 1) {
-          setProgress(100); setStep(''); setRendering(false)
-        }
-      })
-
-      // Load images 1..N — go to Variations Gallery
-      allUrls.slice(1).forEach((url, i) => {
-        const idx = i + 1
-        loadWithFallback(url, buildFallbackUrl(idx)).then(resolvedUrl => {
-          setVariations(prev => [...prev, {
-            id: `var-${Date.now()}-${idx}`,
-            url: resolvedUrl,
-            type: 'style',
-            name: `Config ${idx + 1}`
-          }])
-          completionsCount++
-          if (completionsCount === allUrls.length) {
-            setProgress(100); setStep(''); setRendering(false)
-          }
-        })
-      })
+      }
+    } catch (e: any) {
+      setStep(`Erro: ${e?.message || 'Falha na conexão com o backend'}`)
+      setRendering(false)
     }
   }
 
@@ -446,7 +431,7 @@ export default function Studio() {
 
             <button
               onClick={handleRender}
-              disabled={(!designId && !prompt.trim()) || rendering}
+              disabled={!prompt.trim() || rendering}
               className="mt-4 w-full py-3.5 bg-gradient-to-r from-purple-600 to-brand-600 text-white rounded-xl font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity shadow-lg shadow-purple-500/20"
             >
               {rendering ? `Rendering... ${progress}%` : 'Generate HD Render'}
