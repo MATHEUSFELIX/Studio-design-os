@@ -1,12 +1,43 @@
+# ── passlib 1.7.4 + bcrypt >= 4.0 compatibility patch ────────────────────────
+# bcrypt 4.x raises ValueError for passwords > 72 bytes instead of silently
+# truncating. passlib's detect_wrap_bug() deliberately passes a 128-byte test
+# vector, which now crashes during backend initialization.
+#
+# Fix 1: patch bcrypt.hashpw to truncate at 72 bytes (restores old behavior).
+# Fix 2: restore bcrypt.__about__ that passlib uses for version detection.
+# Must run BEFORE any passlib import.
+try:
+    import types as _types
+    import bcrypt as _bcrypt
+
+    # Restore __about__ (removed in bcrypt 4.x)
+    if not hasattr(_bcrypt, '__about__'):
+        _about = _types.ModuleType('bcrypt.__about__')
+        _about.__version__ = getattr(_bcrypt, '__version__', '4.0.0')
+        _bcrypt.__about__ = _about
+
+    # Wrap hashpw to silently truncate passwords > 72 bytes
+    _orig_hashpw = _bcrypt.hashpw
+    def _hashpw_patched(password: bytes, salt: bytes) -> bytes:
+        if isinstance(password, (bytes, bytearray)) and len(password) > 72:
+            password = password[:72]
+        return _orig_hashpw(password, salt)
+    _bcrypt.hashpw = _hashpw_patched
+
+    # Wrap checkpw the same way
+    _orig_checkpw = _bcrypt.checkpw
+    def _checkpw_patched(password: bytes, hashed: bytes) -> bool:
+        if isinstance(password, (bytes, bytearray)) and len(password) > 72:
+            password = password[:72]
+        return _orig_checkpw(password, hashed)
+    _bcrypt.checkpw = _checkpw_patched
+except Exception:
+    pass
+# ─────────────────────────────────────────────────────────────────────────────
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-
-# Load .env into os.environ BEFORE any settings or provider code runs.
-# pydantic-settings reads .env values into the model but does NOT populate
-# os.environ — load_dotenv() fills that gap so os.getenv() works everywhere.
-from dotenv import load_dotenv
-load_dotenv(override=False)  # override=False keeps real env vars (Docker) intact
 
 from app.config import get_settings
 from app.api import auth, designs, render, variations, scoring, assets, custom_styles, collections, jobs, health, admin, providers
