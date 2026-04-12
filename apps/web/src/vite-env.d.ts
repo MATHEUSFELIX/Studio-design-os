@@ -18,7 +18,8 @@ interface ImportMetaEnv {
   readonly VITE_ANTHROPIC_MODEL: string
   readonly VITE_ANTHROPIC_USE_PROXY: string
 
-  // ── Ollama (local) ────────────────────────────────────────────────────────
+  // ── Ollama (local daemon or cloud via api.ollama.com) ────────────────────
+  readonly VITE_OLLAMA_API_KEY: string   // present → cloud mode (Bearer auth)
   readonly VITE_OLLAMA_BASE_URL: string
   readonly VITE_OLLAMA_MODEL: string
 

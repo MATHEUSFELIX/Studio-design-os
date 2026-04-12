@@ -39,14 +39,18 @@ function buildEnvFallbacks(): { image: ModelOption[]; text: ModelOption[] } {
 
   const provider = import.meta.env.VITE_LLM_PROVIDER || ''
 
-  // Ollama (local)
-  const ollamaModel = import.meta.env.VITE_OLLAMA_MODEL
-  const ollamaUrl   = import.meta.env.VITE_OLLAMA_BASE_URL
-  if (ollamaUrl || provider === 'ollama') {
+  // Ollama — local daemon OR cloud (api.ollama.com) depending on key presence
+  const ollamaModel  = import.meta.env.VITE_OLLAMA_MODEL
+  const ollamaUrl    = import.meta.env.VITE_OLLAMA_BASE_URL
+  const ollamaApiKey = import.meta.env.VITE_OLLAMA_API_KEY
+  const ollamaIsCloud = Boolean(ollamaApiKey)
+  if (ollamaUrl || ollamaApiKey || provider === 'ollama') {
     text.push({
       provider_id:  'ollama',
-      display_name: `Ollama — ${ollamaModel || 'local'}`,
-      is_local:     true,
+      display_name: ollamaIsCloud
+        ? `Ollama Cloud — ${ollamaModel || 'gemma4:e2b'}`
+        : `Ollama — ${ollamaModel || 'local'}`,
+      is_local:     !ollamaIsCloud,
       type:         'text',
       capabilities: ['text_generation', 'text_streaming'],
     })
