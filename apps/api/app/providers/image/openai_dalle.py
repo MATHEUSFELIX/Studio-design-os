@@ -103,75 +103,110 @@ class OpenAIDalleProvider(ImageProvider):
                 success=False, provider_id=self.provider_id, model=model, error=str(e),
             )
 
+    async def _describe_reference_image(self, image_bytes: bytes) -> str:
+        """
+        Use GPT-4o Vision to generate a detailed description of the reference image.
+        This description is used as the base of the DALL-E 3 prompt so it can
+        reproduce the same person and outfit even without native img2img support.
+        """
+        import base64 as _b64
+        b64 = _b64.b64encode(image_bytes).decode()
+        client = self._get_client()
+        try:
+            resp = await client.post("/chat/completions", json={
+                "model": "gpt-4o",
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/png;base64,{b64}"},
+                        },
+                        {
+                            "type": "text",
+                            "text": (
+                                "Describe this fashion photo as a detailed image-generation prompt. "
+                                "Include EXACTLY: person's apparent age range, gender, hair color and style, "
+                                "skin tone, facial features, body type; every clothing item with exact colors, "
+                                "patterns, fabric texture, fit, cut, and style; any accessories or shoes visible; "
+                                "pose and expression; background/setting. "
+                                "Write as a single dense paragraph optimized for DALL-E 3. "
+                                "Do NOT say 'the image shows' — write as a direct description."
+                            ),
+                        },
+                    ],
+                }],
+                "max_tokens": 450,
+            })
+            if resp.status_code == 200:
+                return resp.json()["choices"][0]["message"]["content"].strip()
+        except Exception:
+            pass
+        return ""
+
     async def _edit_with_reference(self, request: ImageGenerationRequest) -> ImageGenerationResult:
         """
-        Use the OpenAI image-edit endpoint (gpt-image-1) with the reference image
-        so the model keeps the person and outfit identical, changing only the
-        photography setup described in the prompt.
+        img2img pipeline for OpenAI:
 
-        Falls back to DALL-E 3 text-to-image with a strongly-worded prompt if
-        gpt-image-1 is not available on this key.
+        1. Try gpt-image-1 edit endpoint (native img2img — best consistency).
+        2. If unavailable: describe reference with GPT-4o Vision, then generate
+           with DALL-E 3 using that description as the base prompt.
+           This is far more consistent than a generic "same person" instruction.
         """
+        import base64 as _b64
         client = self._get_client()
 
         edit_prompt = (
-            "You are a professional fashion photographer. "
-            "The reference image shows a model wearing a specific outfit. "
-            "Generate a new photograph of THE SAME PERSON wearing THE EXACT SAME OUTFIT "
-            "(identical clothing, colors, fabric, cut, accessories — do not change anything about the outfit or model appearance). "
-            f"Only change the photography setup as follows: {request.prompt}. "
-            "The result must look like a different shot taken during the same photoshoot, "
-            "same model, same clothes, different angle/lighting/background as specified."
+            "Professional fashion photographer. "
+            "Reference image shows a specific model wearing a specific outfit. "
+            "Generate a new photograph of THE EXACT SAME PERSON wearing THE EXACT SAME OUTFIT "
+            "— identical face, hair, skin, every clothing detail, colors, cut. "
+            f"Change ONLY the photography setup: {request.prompt}. "
+            "Must look like another frame from the same photoshoot."
         )
 
-        # ── Try gpt-image-1 edit endpoint ─────────────────────────────────────
-        files = {
-            "image[]": ("reference.png", request.reference_image_bytes, "image/png"),
-        }
-        form_data = {
-            "model": "gpt-image-1",
-            "prompt": edit_prompt,
-            "n": "1",
-            "size": "1024x1024",
-        }
-
+        # ── 1. Try gpt-image-1 native edit ────────────────────────────────────
         try:
+            files = {"image[]": ("reference.png", request.reference_image_bytes, "image/png")}
+            form_data = {"model": "gpt-image-1", "prompt": edit_prompt, "n": "1", "size": "1024x1024"}
             resp = await client.post("/images/edits", data=form_data, files=files)
             if resp.status_code == 200:
-                data = resp.json()
-                items = data.get("data", [])
+                items = resp.json().get("data", [])
                 if items:
-                    # gpt-image-1 returns b64_json by default
-                    import base64 as _b64
                     if "b64_json" in items[0]:
-                        img_bytes = _b64.b64decode(items[0]["b64_json"])
                         return ImageGenerationResult(
-                            success=True,
-                            provider_id=self.provider_id,
-                            model="gpt-image-1",
-                            image_data=[img_bytes],
+                            success=True, provider_id=self.provider_id, model="gpt-image-1",
+                            image_data=[_b64.b64decode(items[0]["b64_json"])],
                         )
                     elif "url" in items[0]:
                         return ImageGenerationResult(
-                            success=True,
-                            provider_id=self.provider_id,
-                            model="gpt-image-1",
+                            success=True, provider_id=self.provider_id, model="gpt-image-1",
                             image_urls=[items[0]["url"]],
                         )
         except Exception:
-            pass  # Fall through to DALL-E 3
+            pass
 
-        # ── Fallback: DALL-E 3 text-to-image with reference-aware prompt ──────
-        # We can't send the image, so we craft a very detailed prompt that
-        # instructs DALL-E to reproduce the same scene.
-        dalle3_prompt = (
-            "Professional fashion editorial photograph. "
-            f"{request.prompt}. "
-            "The model and outfit must look identical to the reference: same person, "
-            "same hair, same clothing style, same colors. "
-            "High-end fashion magazine quality, sharp focus, studio lighting."
-        )
-        model = self._default_model if self._default_model != "gpt-image-1" else "dall-e-3"
+        # ── 2. GPT-4o Vision description → DALL-E 3 ───────────────────────────
+        description = await self._describe_reference_image(request.reference_image_bytes)
+
+        if description:
+            # Build a rich prompt: detailed description of the subject + only the
+            # capture-config changes. This gives DALL-E 3 the best chance of
+            # reproducing the same look.
+            dalle3_prompt = (
+                f"Professional fashion editorial photograph. "
+                f"{description}. "
+                f"Photography setup: {request.prompt}. "
+                f"High-end fashion magazine quality, sharp focus, same model and outfit as described."
+            )
+        else:
+            dalle3_prompt = (
+                f"Professional fashion editorial photograph. "
+                f"Same person, same outfit. Photography setup: {request.prompt}. "
+                f"Fashion magazine quality."
+            )
+
+        model = "dall-e-3"
         size = self._map_size(request.width, request.height, model)
         payload = {
             "model": model,
@@ -179,18 +214,14 @@ class OpenAIDalleProvider(ImageProvider):
             "n": 1,
             "size": size,
             "response_format": "url",
+            "quality": "hd",
         }
-        if model == "dall-e-3":
-            payload["quality"] = request.extra_params.get("quality", "hd")
-
         try:
             resp = await client.post("/images/generations", json=payload)
             resp.raise_for_status()
             data = resp.json()
             return ImageGenerationResult(
-                success=True,
-                provider_id=self.provider_id,
-                model=model,
+                success=True, provider_id=self.provider_id, model=model,
                 image_urls=[item["url"] for item in data["data"]],
                 metadata={"revised_prompt": data["data"][0].get("revised_prompt", "")},
             )

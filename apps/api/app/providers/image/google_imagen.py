@@ -132,14 +132,22 @@ class GoogleImagenProvider(ImageProvider):
     # ── Generation ──────────────────────────────────────────────────────────
 
     async def generate_image(self, request: ImageGenerationRequest) -> ImageGenerationResult:
-        model = request.model or self._default_model
-        if not model:
-            # Lazy health check to populate model list
+        # Ensure model list is populated
+        if not self._available_models:
             if not await self.health_check():
                 return ImageGenerationResult(
                     success=False, provider_id=self.provider_id, model="",
                     error="No image-generation model available for this API key.",
                 )
+
+        # ── img2img: reference image provided ─────────────────────────────────
+        # Imagen :predict doesn't accept reference images — route to a Gemini
+        # multimodal model that takes image + text → image.
+        if request.reference_image_bytes:
+            return await self._generate_with_reference(request)
+
+        model = request.model or self._default_model
+        if not model:
             model = self._default_model
 
         # Route to correct endpoint
@@ -147,6 +155,75 @@ class GoogleImagenProvider(ImageProvider):
             return await self._generate_imagen(model, request)
         else:
             return await self._generate_gemini(model, request)
+
+    async def _generate_with_reference(self, request: ImageGenerationRequest) -> ImageGenerationResult:
+        """
+        img2img using Gemini multimodal: sends the reference image + capture-config
+        prompt so the model keeps person/outfit identical and only changes the shot.
+        Falls back to Imagen text-to-image if no Gemini image model is available.
+        """
+        # Pick best available Gemini image model (supports image input)
+        preferred = [
+            "gemini-2.5-flash-image",
+            "gemini-3.1-flash-image-preview",
+            "gemini-3-pro-image-preview",
+        ]
+        gemini_model = next((m for m in preferred if m in self._available_models), None)
+
+        if not gemini_model:
+            # No multimodal image model available — fall back to text-only
+            model = request.model or self._default_model
+            return await self._generate_imagen(model, request)
+
+        edit_prompt = (
+            "You are a professional fashion photographer. "
+            "The attached image is a reference shot from an ongoing photoshoot. "
+            "Generate a new photograph of THE EXACT SAME PERSON wearing THE EXACT SAME OUTFIT "
+            "— identical face, hair, skin tone, clothing colors, cut, fabric, and every detail. "
+            f"Apply ONLY this change to the photography setup: {request.prompt}. "
+            "The result must look like another frame from the same session: same model, same clothes, "
+            "different angle/lighting/framing as specified. High-end fashion editorial quality."
+        )
+
+        b64_image = base64.b64encode(request.reference_image_bytes).decode()
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"inlineData": {"mimeType": "image/png", "data": b64_image}},
+                    {"text": edit_prompt},
+                ]
+            }],
+            "generationConfig": {"responseModalities": ["image", "text"]},
+        }
+
+        client = self._get_client()
+        try:
+            resp = await client.post(
+                f"/models/{gemini_model}:generateContent?key={self._api_key}",
+                json=payload,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+
+            image_data: list[bytes] = []
+            for candidate in data.get("candidates", []):
+                for part in candidate.get("content", {}).get("parts", []):
+                    if "inlineData" in part:
+                        image_data.append(base64.b64decode(part["inlineData"]["data"]))
+
+            if not image_data:
+                return ImageGenerationResult(
+                    success=False, provider_id=self.provider_id, model=gemini_model,
+                    error=f"No image in response. Raw: {str(data)[:200]}",
+                )
+            return ImageGenerationResult(
+                success=True, provider_id=self.provider_id, model=gemini_model,
+                image_data=image_data,
+            )
+        except Exception as e:
+            return ImageGenerationResult(
+                success=False, provider_id=self.provider_id, model=gemini_model, error=str(e),
+            )
 
     async def _generate_imagen(self, model: str, request: ImageGenerationRequest) -> ImageGenerationResult:
         """Use :predict endpoint for Imagen models."""
